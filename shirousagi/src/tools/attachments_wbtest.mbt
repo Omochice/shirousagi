@@ -75,24 +75,129 @@ impl AttachmentPort for FakeAttachments with fn delete_attachment(
 }
 
 ///|
-fn attachments_tools(
-  fake : FakeAttachments,
-  mode~ : Mode = Full,
-) -> Array[@mcp.Tool] {
-  [attachments_tool(fake, mode)]
+struct FakeFiles {
+  saved : Array[(String, Bytes)]
+  loaded : Array[(String, Int64)]
+  save_failure : String?
+  content : Bytes
 }
 
 ///|
-async test "list and get name the ticket or the page and answer base64 content" {
+fn FakeFiles::new(save_failure? : String) -> FakeFiles {
+  { saved: [], loaded: [], save_failure, content: b"\xe3\x81\x82", }
+}
+
+///|
+impl FilePort for FakeFiles with fn save(self, path, content) {
+  if self.save_failure is Some(message) {
+    raise FileError(message~)
+  }
+  self.saved.push((path, content))
+  "/abs/" + path
+}
+
+///|
+/// Bounds the content in bytes as `LocalFile` does, so that a limit between
+/// the character count and the byte count of the content fails here as it
+/// would on disk.
+impl FilePort for FakeFiles with fn load(self, path, max_size) {
+  self.loaded.push((path, max_size))
+  if self.content.length().to_int64() > max_size {
+    raise FileError(
+      message="\{path} exceeds the max_size limit of \{max_size} bytes",
+    )
+  }
+  self.content
+}
+
+///|
+fn attachments_tools(
+  fake : FakeAttachments,
+  files~ : FakeFiles = FakeFiles::new(),
+  mode~ : Mode = Full,
+) -> Array[@mcp.Tool] {
+  [attachments_tool(fake, files, mode)]
+}
+
+///|
+async test "list names the ticket or the page" {
   let fake = FakeAttachments::new()
   let tools = attachments_tools(fake)
   let listed = call_tool(tools, "trac_attachments", { "list": { "ticket": 3 } })
   assert_eq(listed.text, "[{\"filename\":\"a.bin\"}]")
-  let got = call_tool(tools, "trac_attachments", {
-    "get": { "page": "Guide/Install", "filename": "a.bin" },
+  assert_eq(fake.calls, ["list ticket:3"])
+}
+
+///|
+async test "get saves the content to path and answers where it went" {
+  let fake = FakeAttachments::new()
+  let files = FakeFiles::new()
+  let got = call_tool(attachments_tools(fake, files~), "trac_attachments", {
+    "get": { "page": "Guide/Install", "filename": "a.bin", "path": "out.bin" },
   })
-  assert_eq(got.text, "{\"filename\":\"a.bin\",\"content_base64\":\"/wA=\"}")
-  assert_eq(fake.calls, ["list ticket:3", "get wiki:Guide/Install a.bin"])
+  assert_eq(got.is_error, false)
+  assert_eq(
+    got.text,
+    "{\"path\":\"/abs/out.bin\",\"filename\":\"a.bin\",\"size\":2}",
+  )
+  assert_eq(fake.calls, ["get wiki:Guide/Install a.bin"])
+  assert_eq(files.saved, [("out.bin", b"\xff\x00")])
+}
+
+///|
+async test "get writes content exactly max_size bytes long" {
+  let files = FakeFiles::new()
+  let got = call_tool(
+    attachments_tools(FakeAttachments::new(), files~),
+    "trac_attachments",
+    {
+      "get": {
+        "ticket": 3,
+        "filename": "a.bin",
+        "path": "out.bin",
+        "max_size": 2,
+      },
+    },
+  )
+  assert_eq(got.is_error, false)
+  assert_eq(files.saved, [("out.bin", b"\xff\x00")])
+}
+
+///|
+async test "get refuses content above max_size without creating the file" {
+  let files = FakeFiles::new()
+  let got = call_tool(
+    attachments_tools(FakeAttachments::new(), files~),
+    "trac_attachments",
+    {
+      "get": {
+        "ticket": 3,
+        "filename": "a.bin",
+        "path": "out.bin",
+        "max_size": 1,
+      },
+    },
+  )
+  assert_eq(got.is_error, true)
+  assert_eq(
+    got.text,
+    "{\"status\":0,\"errors\":[\"attachment a.bin is 2 bytes, which exceeds the max_size limit of 1 bytes; nothing was written to out.bin\"]}",
+  )
+  assert_eq(files.saved, [])
+}
+
+///|
+async test "get reports a local file failure as a failure payload" {
+  let got = call_tool(
+    attachments_tools(
+      FakeAttachments::new(),
+      files=FakeFiles::new(save_failure="out.bin: File exists"),
+    ),
+    "trac_attachments",
+    { "get": { "ticket": 3, "filename": "a.bin", "path": "out.bin" } },
+  )
+  assert_eq(got.is_error, true)
+  assert_eq(got.text, "{\"status\":0,\"errors\":[\"out.bin: File exists\"]}")
 }
 
 ///|
@@ -152,8 +257,24 @@ async test "attachments: validation reports the exact message for each rule" {
       "invalid arguments: list.page: must not be blank",
     ),
     (
-      { "get": { "ticket": 3, "filename": "" } },
+      { "get": { "ticket": 3, "filename": "", "path": "out.bin" } },
       "invalid arguments: get.filename: must not be blank",
+    ),
+    (
+      { "get": { "ticket": 3, "filename": "a" } },
+      "invalid arguments: get.path: is required",
+    ),
+    (
+      { "get": { "ticket": 3, "filename": "a", "path": " " } },
+      "invalid arguments: get.path: must not be blank",
+    ),
+    (
+      { "get": { "ticket": 3, "filename": "a", "path": "o", "max_size": 0 } },
+      "invalid arguments: get.max_size: must be at least 1",
+    ),
+    (
+      { "get": { "ticket": 3, "filename": "a", "path": "o", "max_size": "1" } },
+      "invalid arguments: get.max_size: expected an integer",
     ),
     (
       {
@@ -231,6 +352,38 @@ async test "attachments: the schema advertises the owner choice and base64" {
 }
 
 ///|
+async test "attachments: the max_size default is advertised as a number" {
+  let listed = list_tools(attachments_tools(FakeAttachments::new()))
+  guard listed
+    is {
+      "tools": [
+        {
+          "inputSchema": {
+            "properties": {
+              "get": { "properties": { "max_size": max_size, .. }, .. },
+              ..
+            },
+            ..
+          },
+          ..
+        },
+      ],
+      ..
+    } else {
+    fail("no get.max_size in \{listed.stringify()}")
+  }
+  guard max_size
+    is { "default": Number(default, ..), "minimum": Number(1, ..), .. } else {
+    fail("unexpected max_size schema \{max_size.stringify()}")
+  }
+  assert_eq(default, 52428800)
+  assert_true(
+    max_size.stringify().contains("\"default\":52428800"),
+    msg=max_size.stringify(),
+  )
+}
+
+///|
 async test "attachments: a Trac failure becomes a failure payload" {
   let tools = attachments_tools(
     FakeAttachments::new(
@@ -241,7 +394,7 @@ async test "attachments: a Trac failure becomes a failure payload" {
     ),
   )
   let called = call_tool(tools, "trac_attachments", {
-    "get": { "ticket": 2, "filename": "nope" },
+    "get": { "ticket": 2, "filename": "nope", "path": "out.bin" },
   })
   assert_eq(called.is_error, true)
   assert_eq(

@@ -1,7 +1,7 @@
 ///|
 priv enum AttachmentAction {
   List(@attachments.Target)
-  Get(@attachments.Target, String)
+  Get(@attachments.Target, String, path~ : String, max_size~ : Int64)
   Put(
     @attachments.Target,
     String,
@@ -10,6 +10,20 @@ priv enum AttachmentAction {
     replace~ : Bool?
   )
   Delete(@attachments.Target, String)
+}
+
+///|
+const DEFAULT_MAX_SIZE : Int64 = 52428800L
+
+///|
+/// A byte count whose JSON is a number.
+/// A bare `Int64` would not do for a default, because core encodes `Int64` as
+/// a JSON string and the schema would advertise `"52428800"`.
+priv struct ByteSize(Int64)
+
+///|
+impl ToJson for ByteSize with fn to_json(self) {
+  Json::number(self.0.to_double())
 }
 
 ///|
@@ -65,6 +79,21 @@ fn attachments_input(mode : Mode) -> @schema.Schema[AttachmentAction] {
     "content_base64",
     base64_bytes().describe("The whole content of the file, encoded as base64."),
   )
+  let get_path = @schema.required(
+    "path",
+    @schema.not_blank().describe(
+      "Local file to create with the attachment's content. An absolute path is recommended, because a relative one resolves against the working directory of the server process. The file must not already exist.",
+    ),
+  )
+  let max_size = @schema.optional_or(
+    "max_size",
+    @schema.integer64(min=1)
+    .map(n => ByteSize(n))
+    .describe(
+      "Largest content in bytes the call accepts, \{DEFAULT_MAX_SIZE} (50 MiB) by default.",
+    ),
+    ByteSize(DEFAULT_MAX_SIZE),
+  )
   let description = @schema.optional(
     "description",
     @schema.string().describe("Description shown next to the attachment."),
@@ -79,9 +108,17 @@ fn attachments_input(mode : Mode) -> @schema.Schema[AttachmentAction] {
     ("list", on_target([], (_, target) => AttachmentAction::List(target))),
     (
       "get",
-      on_target([filename.as_member()], (v, target) => {
-        AttachmentAction::Get(target, v.get(filename))
-      }),
+      on_target(
+        [filename.as_member(), get_path.as_member(), max_size.as_member()],
+        (v, target) => {
+          AttachmentAction::Get(
+            target,
+            v.get(filename),
+            path=v.get(get_path),
+            max_size=v.get(max_size).0,
+          )
+        },
+      ),
     ),
   ]
   let write = [
@@ -120,7 +157,8 @@ fn attachments_description(mode : Mode) -> String {
   let reading = [
     "Every action names the owner with exactly one of `ticket`, a ticket number, and `page`, a wiki page name.",
     "`list` answers a ticket's attachments as `{filename, description, size, time, author}`, but a wiki page's as `{filename}` only, because Trac reports the size and the rest for ticket attachments alone.",
-    "`get` answers `{filename, content_base64}`, the file's content encoded as base64.",
+    "`get` saves an attachment to `path`, a local file it creates and never overwrites, and answers `{path, filename, size}` with the absolute path written. Pass an absolute `path`, because a relative one resolves against the working directory of the server process.",
+    "The content is held in memory in full, so `max_size` bounds it, 50 MiB by default. `get` can check the limit only after the download, and then writes nothing when the content is larger.",
   ]
   let lines = match mode {
     Readonly => reading
@@ -138,9 +176,45 @@ fn attachments_description(mode : Mode) -> String {
 }
 
 ///|
+/// Checks the size before creating the file, so a refusal leaves nothing
+/// behind on disk.
+async fn save_attachment(
+  port : &AttachmentPort,
+  files : &FilePort,
+  target : @attachments.Target,
+  filename : String,
+  path~ : String,
+  max_size~ : Int64,
+) -> @mcp.ToolResult {
+  let content = port.get_attachment(target, filename) catch {
+    error => return failure_of(error)
+  }
+  let size = content.length().to_int64()
+  if size > max_size {
+    return local_failure([
+      "attachment \{filename} is \{size} bytes, which exceeds the max_size limit of \{max_size} bytes; nothing was written to \{path}",
+    ])
+  }
+  let written = files.save(path, content) catch {
+    FileError(message~) => return local_failure([message])
+    error => raise error
+  }
+  success({
+    "path": Json(written),
+    "filename": Json(filename),
+    "size": Json(ByteSize(size)),
+  })
+}
+
+///|
 /// `trac_attachments`: the files attached to tickets and wiki pages.
-/// `Readonly` mode leaves out put and delete.
-pub fn attachments_tool(port : &AttachmentPort, mode : Mode) -> @mcp.Tool {
+/// `Readonly` mode leaves out put and delete; `get` stays, because it writes
+/// only to the caller's own filesystem.
+pub fn attachments_tool(
+  port : &AttachmentPort,
+  files : &FilePort,
+  mode : Mode,
+) -> @mcp.Tool {
   @mcp.tool(
     name="trac_attachments",
     description=attachments_description(mode),
@@ -148,14 +222,8 @@ pub fn attachments_tool(port : &AttachmentPort, mode : Mode) -> @mcp.Tool {
     handler=async fn(action) {
       match action {
         List(target) => respond(() => port.attachments(target))
-        Get(target, filename) =>
-          respond(() => {
-            let content = port.get_attachment(target, filename)
-            {
-              "filename": Json(filename),
-              "content_base64": Json(@base64.encode(content)),
-            }
-          })
+        Get(target, filename, path~, max_size~) =>
+          save_attachment(port, files, target, filename, path~, max_size~)
         Put(target, filename, content~, description~, replace~) =>
           respond(() => {
             let stored = port.put_attachment(

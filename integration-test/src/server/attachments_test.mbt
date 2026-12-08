@@ -1,4 +1,14 @@
 ///|
+/// A new directory under `TMPDIR`, which `@fs.tmpdir` ignores outside Android
+/// and Windows.
+async fn scratch_dir() -> String {
+  let base = @env.get_env_var("TMPDIR").unwrap_or("/tmp")
+  let dir = "\{base.trim_end(chars="/")}/\{@livetest.unique("shirousagi-attachments-")}"
+  @fs.mkdir(dir, permission=0o700)
+  dir
+}
+
+///|
 /// Puts, reads back, renames on a second put, lists and deletes through `trac_attachments` for the owner `owner`.
 async fn round_trip(server : @mcp.Server, owner : Map[String, Json]) -> Unit {
   fn args(fields : Map[String, Json]) -> Json {
@@ -9,7 +19,9 @@ async fn round_trip(server : @mcp.Server, owner : Map[String, Json]) -> Unit {
     Json::object(all)
   }
 
-  let put = args({ "filename": "a.bin", "content_base64": "/w==" })
+  let dir = scratch_dir()
+  defer @fs.rmdir(dir, recursive=true)
+  let put = args({ "filename": "a.bin", "content_base64": "/wA=" })
   guard succeed(server, "trac_attachments", { "put": put })
     is { "filename": "a.bin", .. } else {
     fail("the first put was not stored as a.bin")
@@ -18,12 +30,30 @@ async fn round_trip(server : @mcp.Server, owner : Map[String, Json]) -> Unit {
     is { "filename": "a.2.bin", .. } else {
     fail("the second put without replace was not renamed to a.2.bin")
   }
+  let saved = dir + "/a.bin"
   guard succeed(server, "trac_attachments", {
-      "get": args({ "filename": "a.bin" }),
+      "get": args({ "filename": "a.bin", "path": Json(saved) }),
     })
-    is { "filename": "a.bin", "content_base64": "/w==", .. } else {
-    fail("the byte 0xff did not come back unchanged")
+    is {
+      "path": String(written),
+      "filename": "a.bin",
+      "size": Number(2, ..),
+      ..
+    } else {
+    fail("get did not answer the path it wrote")
   }
+  assert_eq(@fs.read_file(written).binary(), b"\xff\x00")
+  let again = call(server, "trac_attachments", {
+    "get": args({ "filename": "a.bin", "path": Json(saved) }),
+  })
+  assert_true(again.is_error, msg="a second get replaced \{saved}")
+  assert_eq(@fs.read_file(saved).binary(), b"\xff\x00")
+  let tiny = dir + "/tiny.bin"
+  let refused = call(server, "trac_attachments", {
+    "get": args({ "filename": "a.bin", "path": Json(tiny), "max_size": 1 }),
+  })
+  assert_true(refused.is_error, msg="get wrote 2 bytes under max_size 1")
+  assert_false(@fs.exists(tiny), msg="a refused get left \{tiny} behind")
   guard succeed(server, "trac_attachments", { "list": args({}) }) is Array(rows) else {
     fail("list did not answer an array")
   }
@@ -39,7 +69,7 @@ async fn round_trip(server : @mcp.Server, owner : Map[String, Json]) -> Unit {
     }),
   )
   let gone = call(server, "trac_attachments", {
-    "get": args({ "filename": "a.2.bin" }),
+    "get": args({ "filename": "a.2.bin", "path": Json(dir + "/gone.bin") }),
   })
   guard gone is { is_error: true, payload: { "status": Number(404, ..), .. }, } else {
     fail("the deleted attachment still answered \{gone.payload.stringify()}")

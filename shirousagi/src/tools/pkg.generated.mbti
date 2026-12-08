@@ -15,7 +15,7 @@ import {
 }
 
 // Values
-pub fn attachments_tool(&AttachmentPort, Mode) -> @mcp.Tool
+pub fn attachments_tool(&AttachmentPort, &FilePort, Mode) -> @mcp.Tool
 
 pub fn components_tool(&ComponentPort, Mode) -> @mcp.Tool
 
