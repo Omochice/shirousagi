@@ -151,7 +151,7 @@ fn attachments_description(mode : Mode) -> String {
     "Every action names the owner with exactly one of `ticket`, a ticket number, and `page`, a wiki page name.",
     "`list` answers a ticket's attachments as `{filename, description, size, time, author}`, but a wiki page's as `{filename}` only, because Trac reports the size and the rest for ticket attachments alone.",
     "`get` saves an attachment to `path`, a local file it creates and never overwrites, and answers `{path, filename, size}` with the absolute path written. Pass an absolute `path`, because a relative one resolves against the working directory of the server process.",
-    "The content is held in memory in full, so `max_size` bounds it, 50 MiB by default. `get` can check the limit only after the download, and then writes nothing when the content is larger.",
+    "The content is held in memory in full, so `max_size` bounds it, 50 MiB by default. `get` stops a download that grows past the limit and writes nothing.",
   ]
   let lines = match mode {
     Readonly => reading
@@ -172,6 +172,8 @@ fn attachments_description(mode : Mode) -> String {
 ///|
 /// Checks the size before creating the file, so a refusal leaves nothing
 /// behind on disk.
+/// The length is checked here as well as by the port, so a port that answers
+/// more than it was allowed still cannot make the tool write it.
 async fn save_attachment(
   port : &AttachmentPort,
   files : &FilePort,
@@ -180,7 +182,11 @@ async fn save_attachment(
   path~ : String,
   max_size~ : Int64,
 ) -> @mcp.ToolResult {
-  let content = port.get_attachment(target, filename) catch {
+  let content = port.get_attachment(target, filename, max_size) catch {
+    TooLarge(..) =>
+      return local_failure([
+        "attachment \{filename} exceeds the max_size limit of \{max_size} bytes; nothing was written to \{path}",
+      ])
     error => return failure_of(error)
   }
   let size = content.length().to_int64()

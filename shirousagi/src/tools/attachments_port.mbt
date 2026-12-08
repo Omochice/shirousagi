@@ -2,7 +2,12 @@
 /// The Trac operations behind `trac_attachments`.
 pub(open) trait AttachmentPort {
   async fn attachments(Self, target : @attachments.Target) -> Array[Json] raise @trac.TracError
-  async fn get_attachment(Self, target : @attachments.Target, filename : String) -> Bytes raise @trac.TracError
+  async fn get_attachment(
+    Self,
+    target : @attachments.Target,
+    filename : String,
+    max_size : Int64,
+  ) -> Bytes raise @trac.TracError
   async fn put_attachment(
     Self,
     target : @attachments.Target,
@@ -28,8 +33,9 @@ pub impl AttachmentPort for @trac.Trac with fn get_attachment(
   self,
   target,
   filename,
+  max_size,
 ) {
-  self |> @attachments.get(target, filename)
+  self |> @attachments.get(target, filename, max_size~)
 }
 
 ///|

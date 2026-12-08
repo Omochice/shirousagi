@@ -39,8 +39,9 @@ impl AttachmentPort for FakeAttachments with fn get_attachment(
   self,
   target,
   filename,
+  max_size,
 ) {
-  self.record("get \{target_label(target)} \{filename}")
+  self.record("get \{target_label(target)} \{filename} max_size=\{max_size}")
   b"\xff\x00"
 }
 
@@ -144,27 +145,48 @@ async test "get saves the content to path and answers where it went" {
     got.text,
     "{\"path\":\"/abs/out.bin\",\"filename\":\"a.bin\",\"size\":2}",
   )
-  assert_eq(fake.calls, ["get wiki:Guide/Install a.bin"])
+  assert_eq(fake.calls, ["get wiki:Guide/Install a.bin max_size=52428800"])
   assert_eq(files.saved, [("out.bin", b"\xff\x00")])
 }
 
 ///|
-async test "get writes content exactly max_size bytes long" {
+async test "get passes max_size on and writes content exactly that long" {
+  let fake = FakeAttachments::new()
+  let files = FakeFiles::new()
+  let got = call_tool(attachments_tools(fake, files~), "trac_attachments", {
+    "get": {
+      "ticket": 3,
+      "filename": "a.bin",
+      "path": "out.bin",
+      "max_size": 2,
+    },
+  })
+  assert_eq(got.is_error, false)
+  assert_eq(fake.calls, ["get ticket:3 a.bin max_size=2"])
+  assert_eq(files.saved, [("out.bin", b"\xff\x00")])
+}
+
+///|
+async test "get reports an attachment Trac refused as too large without creating the file" {
   let files = FakeFiles::new()
   let got = call_tool(
-    attachments_tools(FakeAttachments::new(), files~),
+    attachments_tools(FakeAttachments::new(failure=TooLarge(limit=1L)), files~),
     "trac_attachments",
     {
       "get": {
         "ticket": 3,
         "filename": "a.bin",
         "path": "out.bin",
-        "max_size": 2,
+        "max_size": 1,
       },
     },
   )
-  assert_eq(got.is_error, false)
-  assert_eq(files.saved, [("out.bin", b"\xff\x00")])
+  assert_eq(got.is_error, true)
+  assert_eq(
+    got.text,
+    "{\"status\":0,\"errors\":[\"attachment a.bin exceeds the max_size limit of 1 bytes; nothing was written to out.bin\"]}",
+  )
+  assert_eq(files.saved, [])
 }
 
 ///|

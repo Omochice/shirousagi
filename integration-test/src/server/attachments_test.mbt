@@ -60,6 +60,27 @@ async fn round_trip(server : @mcp.Server, owner : Map[String, Json]) -> Unit {
   })
   assert_true(refused.is_error, msg="get wrote 2 bytes under max_size 1")
   assert_false(@fs.exists(tiny), msg="a refused get left \{tiny} behind")
+  // Larger than the room the reply bound leaves for the JSON-RPC envelope, so
+  // the download itself is stopped rather than refused after it completes.
+  let big_source = dir + "/big.bin"
+  @fs.write_file(big_source, Bytes::make(200_000, b'\xab'))
+  ignore(
+    succeed(server, "trac_attachments", {
+      "put": args({ "path": Json(big_source) }),
+    }),
+  )
+  let big = dir + "/big-got.bin"
+  let stopped = call(server, "trac_attachments", {
+    "get": args({ "filename": "big.bin", "path": Json(big), "max_size": 1 }),
+  })
+  assert_true(
+    stopped.is_error &&
+    stopped.payload
+    .stringify()
+    .contains("exceeds the max_size limit of 1 bytes"),
+    msg=stopped.payload.stringify(),
+  )
+  assert_false(@fs.exists(big), msg="a stopped get left \{big} behind")
   guard succeed(server, "trac_attachments", { "list": args({}) }) is Array(rows) else {
     fail("list did not answer an array")
   }
