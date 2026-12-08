@@ -36,8 +36,18 @@ pub fn versions_tool(&VersionPort, Mode) -> @mcp.Tool
 pub fn wiki_tool(&WikiPort, Mode) -> @mcp.Tool
 
 // Errors
+pub suberror FileError {
+  FileError(message~ : String)
+}
 
 // Types and methods
+pub struct LocalFile {
+}
+pub async fn LocalFile::load(Self, String, Int64) -> Bytes
+pub fn LocalFile::new() -> Self
+pub async fn LocalFile::save(Self, String, Bytes) -> String
+pub impl FilePort for LocalFile
+
 pub(all) enum Mode {
   Full
   Readonly
@@ -72,6 +82,11 @@ pub(open) trait EnumPort {
   async fn delete_enum(Self, @enums.Kind, String) -> Unit raise @trac.TracError
 }
 pub impl EnumPort for @trac.Trac
+
+pub(open) trait FilePort {
+  async fn save(Self, String, Bytes) -> String
+  async fn load(Self, String, Int64) -> Bytes
+}
 
 pub(open) trait MilestonePort {
   async fn milestone_names(Self) -> Array[String] raise @trac.TracError
