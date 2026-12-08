@@ -13,7 +13,7 @@ pub fn binary(BytesView) -> @json.Json
 
 pub fn bytes_of(@json.Json) -> Bytes?
 
-pub async fn call(Trac, String, Array[@json.Json]) -> @json.Json raise TracError
+pub async fn call(Trac, String, Array[@json.Json], reply_limit? : Int64) -> @json.Json raise TracError
 
 pub fn datetime(String) -> @json.Json
 
@@ -41,6 +41,7 @@ pub(all) suberror TracError {
   Decode(message~ : String)
   Transport(message~ : String)
   InvalidArgument(message~ : String)
+  TooLarge(limit~ : Int64)
 }
 pub fn TracError::output(Self, &Logger) -> Unit
 pub fn TracError::to_json(Self) -> @json.Json

@@ -54,23 +54,43 @@ pub fn new(
 ///|
 /// Low-level escape hatch for RPC methods the typed functions do not cover.
 /// Calls `rpc_method` with `params` and returns its result, with datetimes as ISO 8601 text.
+/// `reply_limit` bounds how many bytes of a successful answer are read, the whole JSON-RPC reply included;
+/// without it the answer is read however long it is.
 ///
 /// # Raises
 /// `Fault` when Trac reports an error, `Http` when the answer's status is not 200,
-/// `Decode` when the answer is not a JSON-RPC reply, and `Transport` on any other failure.
+/// `Decode` when the answer is not a JSON-RPC reply, `TooLarge` when the answer exceeds `reply_limit`,
+/// and `Transport` on any other failure.
 pub async fn call(
   trac : Trac,
   rpc_method : String,
   params : Array[Json],
+  reply_limit? : Int64,
 ) -> Json raise TracError {
-  let (status, text) = trac.exchange(envelope(rpc_method, params)) catch {
-    error => raise Transport(message="\{error}")
+  let (status, text) = trac.exchange(envelope(rpc_method, params), reply_limit?) catch {
+    error => raise transport_failure(error)
   }
   interpret(status, text)
 }
 
 ///|
-async fn Trac::exchange(self : Trac, body : Json) -> (Int32, String) {
+/// Keeps `TooLarge` apart from a broken connection, because the caller set
+/// that limit and reports it differently.
+fn transport_failure(error : Error) -> TracError {
+  match error {
+    TooLarge(..) as too_large => too_large
+    _ => Transport(message="\{error}")
+  }
+}
+
+///|
+/// Bounds only a 200 answer, since `interpret` reports any other status by the
+/// status alone, and a rejected login must not read as too large.
+async fn Trac::exchange(
+  self : Trac,
+  body : Json,
+  reply_limit? : Int64,
+) -> (Int32, String) {
   let client = @http.Client(self.endpoint.origin, headers={
     "Authorization": self.authorization,
     "Accept": "application/json",
@@ -83,10 +103,24 @@ async fn Trac::exchange(self : Trac, body : Json) -> (Int32, String) {
   })
   client.write(data)
   let response = client.end_request()
-  (response.code, read_reply(client))
+  let limit = if response.code == 200 { reply_limit } else { None }
+  (response.code, read_reply(client, limit?))
 }
 
 ///|
-async fn read_reply(reader : &@io.Reader) -> String {
-  reader.read_all().text()
+/// Counts the bytes as they arrive, because a reply declares no size that
+/// could be checked before reading it.
+async fn read_reply(reader : &@io.Reader, limit? : Int64) -> String {
+  guard limit is Some(limit) else { return reader.read_all().text() }
+  let buffer = Buffer()
+  let mut read = 0L
+  while reader.read_some() is Some(chunk) {
+    read += chunk.length().to_int64()
+    if read > limit {
+      raise TooLarge(limit~)
+    }
+    buffer.write_bytes(chunk)
+  }
+  let body : &@io.Data = buffer.to_bytes()
+  body.text()
 }

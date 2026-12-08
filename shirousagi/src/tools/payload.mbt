@@ -38,6 +38,7 @@ fn failure_of(error : @trac.TracError) -> @mcp.ToolResult {
     Http(status~) => failure(status, [error.to_string()])
     Decode(message~) | Transport(message~) | InvalidArgument(message~) =>
       local_failure([message])
+    TooLarge(..) => local_failure([error.to_string()])
   }
 }
 
