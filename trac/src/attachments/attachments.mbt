@@ -36,19 +36,54 @@ pub async fn list(
 }
 
 ///|
+/// Room for the JSON-RPC reply around the content, a fault reply included,
+/// whose message quotes the page and the filename with every non-ASCII
+/// character escaped to six bytes.
+let reply_allowance : Int64 = 65536L
+
+///|
+/// The reply bytes that can hold an attachment of `max_size` bytes.
+/// TracXMLRPC sends the content as `b64encode` text, which has no line breaks,
+/// so the content takes exactly its base64 length and the allowance covers the rest.
+/// It saturates where the arithmetic would overflow, which no reply can reach.
+fn reply_limit_for(max_size : Int64) -> Int64 {
+  guard max_size < 1L << 60 else { return 9223372036854775807L }
+  (max_size + 2L) / 3L * 4L + reply_allowance
+}
+
+///|
 /// The content of attachment `filename` of `target`.
+/// With `max_size`, a reply that cannot hold an attachment of at most that many bytes
+/// is refused while it is read, before the rest of it reaches memory.
 ///
 /// # Raises
-/// `Fault` with code 404 when there is no such attachment, otherwise as `@trac.call` does.
+/// `Fault` with code 404 when there is no such attachment,
+/// `TooLarge` with `max_size` as its limit when the attachment is longer than `max_size` bytes,
+/// otherwise as `@trac.call` does.
 pub async fn get(
   trac : @trac.Trac,
   target : Target,
   filename : String,
+  max_size? : Int64,
 ) -> Bytes raise @trac.TracError {
   let (rpc_method, params) = addressed("get", target, filename)
-  let json = trac |> @trac.call(rpc_method, params)
+  let json = match max_size {
+    None => trac |> @trac.call(rpc_method, params)
+    // Reports the caller's own limit rather than the reply limit derived from it.
+    Some(limit) =>
+      (trac
+      |> @trac.call(rpc_method, params, reply_limit=reply_limit_for(limit))) catch {
+        TooLarge(..) => raise TooLarge(limit~)
+        error => raise error
+      }
+  }
   guard @trac.bytes_of(json) is Some(bytes) else {
     raise @trac.unexpected(rpc_method)
+  }
+  // The reply limit allows for the envelope, so content slightly over
+  // `max_size` can still arrive.
+  if max_size is Some(limit) && bytes.length().to_int64() > limit {
+    raise TooLarge(limit~)
   }
   bytes
 }

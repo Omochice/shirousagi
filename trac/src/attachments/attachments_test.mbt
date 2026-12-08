@@ -18,3 +18,40 @@ async test "a ticket attachment is put without replacing unless replace is set" 
 async test "a wiki attachment is put without replacing unless replace is set" {
   assert_eq(sent_replace(Wiki("Guide")), Json(false))
 }
+
+///|
+async fn get_from_stub(content : Bytes, max_size : Int64) -> Bytes {
+  let mut got = b""
+  ignore(
+    @stub.record(_ => @trac.binary(content), trac => {
+      got = @attachments.get(trac, Wiki("Guide"), "a.bin", max_size~)
+    }),
+  )
+  got
+}
+
+///|
+async fn assert_too_large(content : Bytes, max_size : Int64) -> Unit {
+  try get_from_stub(content, max_size) catch {
+    @trac.TooLarge(limit~) => assert_eq(limit, max_size)
+    error => fail("\{error}")
+  } noraise {
+    _ => fail("an attachment over max_size \{max_size} was answered")
+  }
+}
+
+///|
+async test "get answers an attachment exactly max_size bytes long" {
+  let content = Bytes::make(100_000, b'\xff')
+  assert_eq(get_from_stub(content, 100_000L), content)
+}
+
+///|
+async test "get refuses an attachment one byte over max_size" {
+  assert_too_large(Bytes::make(100_000, b'\xff'), 99_999L)
+}
+
+///|
+async test "get stops reading a reply far longer than max_size allows" {
+  assert_too_large(Bytes::make(1_000_000, b'\xff'), 10L)
+}
