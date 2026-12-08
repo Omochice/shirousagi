@@ -83,5 +83,10 @@ async fn Trac::exchange(self : Trac, body : Json) -> (Int32, String) {
   })
   client.write(data)
   let response = client.end_request()
-  (response.code, client.read_all().text())
+  (response.code, read_reply(client))
+}
+
+///|
+async fn read_reply(reader : &@io.Reader) -> String {
+  reader.read_all().text()
 }
