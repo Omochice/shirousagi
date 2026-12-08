@@ -60,7 +60,7 @@ impl AttachmentPort for FakeAttachments with fn put_attachment(
     None => "-"
   }
   self.record(
-    "put \{target_label(target)} \{filename} \{@base64.encode(content)} description=\{description} replace=\{replace}",
+    "put \{target_label(target)} \{filename} \{content} description=\{description} replace=\{replace}",
   )
   "a.2.bin"
 }
@@ -79,12 +79,13 @@ struct FakeFiles {
   saved : Array[(String, Bytes)]
   loaded : Array[(String, Int64)]
   save_failure : String?
+  missing : Bool
   content : Bytes
 }
 
 ///|
-fn FakeFiles::new(save_failure? : String) -> FakeFiles {
-  { saved: [], loaded: [], save_failure, content: b"\xe3\x81\x82", }
+fn FakeFiles::new(save_failure? : String, missing~ : Bool = false) -> FakeFiles {
+  { saved: [], loaded: [], save_failure, missing, content: b"\xe3\x81\x82", }
 }
 
 ///|
@@ -102,6 +103,9 @@ impl FilePort for FakeFiles with fn save(self, path, content) {
 /// would on disk.
 impl FilePort for FakeFiles with fn load(self, path, max_size) {
   self.loaded.push((path, max_size))
+  if self.missing {
+    raise FileError(message="\{path}: No such file or directory")
+  }
   if self.content.length().to_int64() > max_size {
     raise FileError(
       message="\{path} exceeds the max_size limit of \{max_size} bytes",
@@ -201,28 +205,88 @@ async test "get reports a local file failure as a failure payload" {
 }
 
 ///|
-async test "put decodes the content and answers the stored filename" {
+async test "put sends the file at path and answers the stored filename" {
   let fake = FakeAttachments::new()
-  let tools = attachments_tools(fake)
+  let files = FakeFiles::new()
+  let tools = attachments_tools(fake, files~)
   let called = call_tool(tools, "trac_attachments", {
     "put": {
       "ticket": 3,
+      "path": "/work/report.txt",
       "filename": "a.bin",
-      "content_base64": "/w==",
-      "description": "one byte",
+      "description": "three bytes",
       "replace": true,
     },
   })
   assert_eq(called.is_error, false)
-  assert_eq(called.text, "{\"filename\":\"a.2.bin\"}")
+  assert_eq(called.text, "{\"filename\":\"a.2.bin\",\"size\":3}")
   ignore(
     call_tool(tools, "trac_attachments", {
-      "put": { "page": "WikiStart", "filename": "e", "content_base64": "" },
+      "put": { "page": "WikiStart", "path": "e", "max_size": 3 },
     }),
   )
+  assert_eq(files.loaded, [("/work/report.txt", 52428800L), ("e", 3L)])
   assert_eq(fake.calls, [
-    "put ticket:3 a.bin /w== description=one byte replace=true", "put wiki:WikiStart e  description=- replace=-",
+    "put ticket:3 a.bin b\"\\xe3\\x81\\x82\" description=three bytes replace=true",
+    "put wiki:WikiStart e b\"\\xe3\\x81\\x82\" description=- replace=-",
   ])
+}
+
+///|
+async test "put names the attachment after the last segment of path by default" {
+  let fake = FakeAttachments::new()
+  let tools = attachments_tools(fake)
+  for
+    path in [
+      "dir/sub/r.txt", "C:\\dir\\r.txt", "a\\b/r.txt", "a/b\\r.txt", "/資料/報告.txt",
+      "/🐇/d\\é.txt",
+    ] {
+    ignore(
+      call_tool(tools, "trac_attachments", {
+        "put": { "ticket": 3, "path": Json(path) },
+      }),
+    )
+  }
+  assert_eq(
+    fake.calls.map(call => call.split(" ").nth(2).unwrap().to_owned()),
+    ["r.txt", "r.txt", "r.txt", "r.txt", "報告.txt", "é.txt"],
+  )
+}
+
+///|
+async test "put counts max_size in bytes and refuses a larger file before reaching Trac" {
+  let fake = FakeAttachments::new()
+  let tools = attachments_tools(fake)
+  let refused = call_tool(tools, "trac_attachments", {
+    "put": { "ticket": 3, "path": "a.txt", "max_size": 2 },
+  })
+  assert_eq(refused.is_error, true)
+  assert_eq(
+    refused.text,
+    "{\"status\":0,\"errors\":[\"a.txt exceeds the max_size limit of 2 bytes\"]}",
+  )
+  assert_eq(fake.calls, [])
+  let accepted = call_tool(tools, "trac_attachments", {
+    "put": { "ticket": 3, "path": "a.txt", "max_size": 3 },
+  })
+  assert_eq(accepted.is_error, false)
+  assert_eq(fake.calls.length(), 1)
+}
+
+///|
+async test "put reports a local file failure as a failure payload" {
+  let fake = FakeAttachments::new()
+  let called = call_tool(
+    attachments_tools(fake, files=FakeFiles::new(missing=true)),
+    "trac_attachments",
+    { "put": { "ticket": 3, "path": "gone.txt" } },
+  )
+  assert_eq(called.is_error, true)
+  assert_eq(
+    called.text,
+    "{\"status\":0,\"errors\":[\"gone.txt: No such file or directory\"]}",
+  )
+  assert_eq(fake.calls, [])
 }
 
 ///|
@@ -277,18 +341,24 @@ async test "attachments: validation reports the exact message for each rule" {
       "invalid arguments: get.max_size: expected an integer",
     ),
     (
-      {
-        "put": { "ticket": 3, "filename": "a", "content_base64": "not base64!" },
-      },
-      "invalid arguments: put.content_base64: must be base64 text",
-    ),
-    (
-      { "put": { "ticket": 3, "filename": "a", "content_base64": 1 } },
-      "invalid arguments: put.content_base64: expected a string",
-    ),
-    (
       { "put": { "ticket": 3, "filename": "a" } },
-      "invalid arguments: put.content_base64: is required",
+      "invalid arguments: put.path: is required",
+    ),
+    (
+      { "put": { "ticket": 3, "path": "" } },
+      "invalid arguments: put.path: must not be blank",
+    ),
+    (
+      { "put": { "ticket": 3, "path": "a", "filename": " " } },
+      "invalid arguments: put.filename: must not be blank",
+    ),
+    (
+      { "put": { "ticket": 3, "path": "a", "max_size": 0 } },
+      "invalid arguments: put.max_size: must be at least 1",
+    ),
+    (
+      { "put": { "ticket": 3, "path": "a", "content_base64": "/w==" } },
+      "invalid arguments: put.content_base64: unknown field",
     ),
   ]
   for entry in cases {
@@ -311,7 +381,7 @@ async test "attachments: readonly mode keeps list and get only" {
       tools,
       "trac_attachments",
       Json::object(
-        Map([(action, { "ticket": 3, "filename": "a", "content_base64": "" })]),
+        Map([(action, { "ticket": 3, "filename": "a", "path": "a" })]),
       ),
     )
     assert_eq(
@@ -340,7 +410,7 @@ async test "attachments: readonly mode keeps list and get only" {
 }
 
 ///|
-async test "attachments: the schema advertises the owner choice and base64" {
+async test "attachments: the schema advertises the owner choice" {
   let text = list_tools(attachments_tools(FakeAttachments::new())).stringify()
   assert_true(
     text.contains(
@@ -348,7 +418,7 @@ async test "attachments: the schema advertises the owner choice and base64" {
     ),
     msg=text,
   )
-  assert_true(text.contains("\"contentEncoding\":\"base64\""), msg=text)
+  assert_false(text.contains("base64"), msg=text)
 }
 
 ///|
@@ -361,6 +431,7 @@ async test "attachments: the max_size default is advertised as a number" {
           "inputSchema": {
             "properties": {
               "get": { "properties": { "max_size": max_size, .. }, .. },
+              "put": { "properties": { "max_size": put_max_size, .. }, .. },
               ..
             },
             ..
@@ -370,8 +441,9 @@ async test "attachments: the max_size default is advertised as a number" {
       ],
       ..
     } else {
-    fail("no get.max_size in \{listed.stringify()}")
+    fail("no get.max_size and put.max_size in \{listed.stringify()}")
   }
+  assert_eq(put_max_size, max_size)
   guard max_size
     is { "default": Number(default, ..), "minimum": Number(1, ..), .. } else {
     fail("unexpected max_size schema \{max_size.stringify()}")

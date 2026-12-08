@@ -2,7 +2,6 @@ import {
   "moonbitlang/async/fs",
   "moonbitlang/async/io",
   "moonbitlang/async/os_error",
-  "moonbitlang/core/encoding/base64",
   "Omochice/mcp",
   "Omochice/schema",
   "omochice/shirousagi/build",

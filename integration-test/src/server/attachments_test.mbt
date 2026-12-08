@@ -9,7 +9,7 @@ async fn scratch_dir() -> String {
 }
 
 ///|
-/// Puts, reads back, renames on a second put, lists and deletes through `trac_attachments` for the owner `owner`.
+/// Puts a local file, saves it back to another, renames on a second put, refuses content over `max_size`, lists and deletes through `trac_attachments` for the owner `owner`.
 async fn round_trip(server : @mcp.Server, owner : Map[String, Json]) -> Unit {
   fn args(fields : Map[String, Json]) -> Json {
     let all = owner.copy()
@@ -21,16 +21,22 @@ async fn round_trip(server : @mcp.Server, owner : Map[String, Json]) -> Unit {
 
   let dir = scratch_dir()
   defer @fs.rmdir(dir, recursive=true)
-  let put = args({ "filename": "a.bin", "content_base64": "/wA=" })
+  let source = dir + "/a.bin"
+  @fs.write_file(source, b"\xff\x00")
+  let put = args({ "path": Json(source) })
   guard succeed(server, "trac_attachments", { "put": put })
-    is { "filename": "a.bin", .. } else {
+    is { "filename": "a.bin", "size": Number(2, ..), .. } else {
     fail("the first put was not stored as a.bin")
   }
   guard succeed(server, "trac_attachments", { "put": put })
     is { "filename": "a.2.bin", .. } else {
     fail("the second put without replace was not renamed to a.2.bin")
   }
-  let saved = dir + "/a.bin"
+  let refused_put = call(server, "trac_attachments", {
+    "put": args({ "path": Json(source), "filename": "tiny.bin", "max_size": 1 }),
+  })
+  assert_true(refused_put.is_error, msg="put sent 2 bytes under max_size 1")
+  let saved = dir + "/got.bin"
   guard succeed(server, "trac_attachments", {
       "get": args({ "filename": "a.bin", "path": Json(saved) }),
     })
@@ -63,6 +69,10 @@ async fn round_trip(server : @mcp.Server, owner : Map[String, Json]) -> Unit {
       msg="\{filename} is not listed",
     )
   }
+  assert_false(
+    rows.any(row => row is { "filename": "tiny.bin", .. }),
+    msg="a refused put was attached",
+  )
   ignore(
     succeed(server, "trac_attachments", {
       "delete": args({ "filename": "a.2.bin" }),
@@ -111,13 +121,16 @@ async test "trac_attachments round-trips a non-UTF-8 byte on a wiki page" {
 }
 
 ///|
-async test "trac_attachments refuses malformed base64 before reaching Trac" {
+async test "trac_attachments refuses a missing local file before reaching Trac" {
+  let missing = "/nonexistent-\{@livetest.unique("shirousagi-")}/a.bin"
   let called = call(full(), "trac_attachments", {
-    "put": { "ticket": 1, "filename": "x", "content_base64": "%%%" },
+    "put": { "ticket": 1, "path": Json(missing) },
   })
-  assert_true(called.is_error)
+  guard called is { is_error: true, payload: { "status": Number(0, ..), .. }, } else {
+    fail("a missing file answered \{called.payload.stringify()}")
+  }
   assert_true(
-    called.payload.stringify().contains("must be base64 text"),
+    called.payload.stringify().contains(missing),
     msg=called.payload.stringify(),
   )
 }
