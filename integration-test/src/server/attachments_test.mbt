@@ -61,7 +61,7 @@ async fn round_trip(server : @mcp.Server, owner : Map[String, Json]) -> Unit {
   assert_true(refused.is_error, msg="get wrote 2 bytes under max_size 1")
   assert_false(@fs.exists(tiny), msg="a refused get left \{tiny} behind")
   // Larger than the room the reply bound leaves for the JSON-RPC envelope, so
-  // the download itself is stopped rather than refused after it completes.
+  // the reply is refused by its Content-Length before its body is read.
   let big_source = dir + "/big.bin"
   @fs.write_file(big_source, Bytes::make(200_000, b'\xab'))
   ignore(

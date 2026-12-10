@@ -39,10 +39,13 @@ impl AttachmentPort for FakeAttachments with fn get_attachment(
   self,
   target,
   filename,
+  sink,
   max_size,
 ) {
   self.record("get \{target_label(target)} \{filename} max_size=\{max_size}")
-  b"\xff\x00"
+  sink.write(b"\xff")
+  sink.write(b"\x00")
+  { size: 2L, streamed: true, }
 }
 
 ///|
@@ -81,15 +84,14 @@ impl AttachmentPort for FakeAttachments with fn delete_attachment(
 /// Collects what is written to it, standing in for a file on disk.
 struct Collector {
   buffer : Buffer
-}
-
-///|
-fn Collector::new() -> Collector {
-  { buffer: Buffer(), }
+  failure : String?
 }
 
 ///|
 impl @io.Writer for Collector with fn write_once(self, buf, offset~, len~) {
+  if self.failure is Some(message) && !self.buffer.is_empty() {
+    raise FileError(message~)
+  }
   self.buffer.write_bytesview(buf[offset:offset + len])
   len
 }
@@ -97,9 +99,11 @@ impl @io.Writer for Collector with fn write_once(self, buf, offset~, len~) {
 ///|
 struct FakeFiles {
   saved : Array[(String, Bytes)]
+  discarded : Array[String]
   opened : Array[String]
   mut closed : Int32
   save_failure : String?
+  write_failure : String?
   missing : Bool
   unreadable : Bool
   content : Bytes
@@ -108,14 +112,17 @@ struct FakeFiles {
 ///|
 fn FakeFiles::new(
   save_failure? : String,
+  write_failure? : String,
   missing~ : Bool = false,
   unreadable~ : Bool = false,
 ) -> FakeFiles {
   {
     saved: [],
+    discarded: [],
     opened: [],
     closed: 0,
     save_failure,
+    write_failure,
     missing,
     unreadable,
     content: b"\xe3\x81\x82",
@@ -127,8 +134,11 @@ impl FilePort for FakeFiles with fn save(self, path, fill) {
   if self.save_failure is Some(message) {
     raise FileError(message~)
   }
-  let file = Collector::new()
-  fill(file)
+  let file = Collector::{ buffer: Buffer(), failure: self.write_failure, }
+  {
+    errdefer self.discarded.push(path)
+    fill(file)
+  }
   self.saved.push((path, file.buffer.to_bytes()))
   "/abs/" + path
 }
@@ -210,7 +220,7 @@ async test "get passes max_size on and writes content exactly that long" {
 }
 
 ///|
-async test "get reports an attachment Trac refused as too large without creating the file" {
+async test "get reports an attachment Trac refused as too large and leaves no file behind" {
   let files = FakeFiles::new()
   let got = call_tool(
     attachments_tools(FakeAttachments::new(failure=TooLarge(limit=1L)), files~),
@@ -230,10 +240,11 @@ async test "get reports an attachment Trac refused as too large without creating
     "{\"status\":0,\"errors\":[\"attachment a.bin exceeds the max_size limit of 1 bytes; nothing was written to out.bin\"]}",
   )
   assert_eq(files.saved, [])
+  assert_eq(files.discarded, ["out.bin"])
 }
 
 ///|
-async test "get refuses content above max_size without creating the file" {
+async test "get refuses content the port answered above max_size and leaves no file behind" {
   let files = FakeFiles::new()
   let got = call_tool(
     attachments_tools(FakeAttachments::new(), files~),
@@ -250,16 +261,18 @@ async test "get refuses content above max_size without creating the file" {
   assert_eq(got.is_error, true)
   assert_eq(
     got.text,
-    "{\"status\":0,\"errors\":[\"attachment a.bin is 2 bytes, which exceeds the max_size limit of 1 bytes; nothing was written to out.bin\"]}",
+    "{\"status\":0,\"errors\":[\"attachment a.bin exceeds the max_size limit of 1 bytes; nothing was written to out.bin\"]}",
   )
   assert_eq(files.saved, [])
+  assert_eq(files.discarded, ["out.bin"])
 }
 
 ///|
-async test "get reports a local file failure as a failure payload" {
+async test "get refuses an existing path before asking Trac" {
+  let fake = FakeAttachments::new()
   let got = call_tool(
     attachments_tools(
-      FakeAttachments::new(),
+      fake,
       files=FakeFiles::new(save_failure="out.bin: File exists"),
     ),
     "trac_attachments",
@@ -267,6 +280,39 @@ async test "get reports a local file failure as a failure payload" {
   )
   assert_eq(got.is_error, true)
   assert_eq(got.text, "{\"status\":0,\"errors\":[\"out.bin: File exists\"]}")
+  assert_eq(fake.calls, [])
+}
+
+///|
+async test "get reports a failure writing the file midway and leaves no file behind" {
+  let files = FakeFiles::new(write_failure="out.bin: No space left on device")
+  let got = call_tool(
+    attachments_tools(FakeAttachments::new(), files~),
+    "trac_attachments",
+    { "get": { "ticket": 3, "filename": "a.bin", "path": "out.bin" } },
+  )
+  assert_eq(got.is_error, true)
+  assert_eq(
+    got.text,
+    "{\"status\":0,\"errors\":[\"out.bin: No space left on device\"]}",
+  )
+  assert_eq(files.saved, [])
+  assert_eq(files.discarded, ["out.bin"])
+}
+
+///|
+async test "get reports a Trac fault met while saving and leaves no file behind" {
+  let files = FakeFiles::new()
+  let got = call_tool(
+    attachments_tools(
+      FakeAttachments::new(failure=Fault(code=403, message="no permission")),
+      files~,
+    ),
+    "trac_attachments",
+    { "get": { "ticket": 3, "filename": "a.bin", "path": "out.bin" } },
+  )
+  assert_eq(got.text, "{\"status\":403,\"errors\":[\"no permission\"]}")
+  assert_eq(files.discarded, ["out.bin"])
 }
 
 ///|

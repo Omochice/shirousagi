@@ -151,7 +151,7 @@ fn attachments_description(mode : Mode) -> String {
     "Every action names the owner with exactly one of `ticket`, a ticket number, and `page`, a wiki page name.",
     "`list` answers a ticket's attachments as `{filename, description, size, time, author}`, but a wiki page's as `{filename}` only, because Trac reports the size and the rest for ticket attachments alone.",
     "`get` saves an attachment to `path`, a local file it creates and never overwrites, and answers `{path, filename, size}` with the absolute path written. Pass an absolute `path`, because a relative one resolves against the working directory of the server process.",
-    "The content is held in memory in full, so `max_size` bounds it, 50 MiB by default. `get` stops a download that grows past the limit and writes nothing.",
+    "`max_size` bounds the content, 50 MiB by default. `get` stops a download that grows past the limit and leaves no file behind.",
   ]
   let lines = match mode {
     Readonly => reading
@@ -170,10 +170,10 @@ fn attachments_description(mode : Mode) -> String {
 }
 
 ///|
-/// Checks the size before creating the file, so a refusal leaves nothing
-/// behind on disk.
-/// The length is checked here as well as by the port, so a port that answers
-/// more than it was allowed still cannot make the tool write it.
+/// Creates the file before asking Trac, so an existing file is refused before
+/// anything is downloaded, and the file is removed when the download fails.
+/// The size is checked here as well as by the port, so a port that answers
+/// more than it was allowed still cannot leave it on disk.
 async fn save_attachment(
   port : &AttachmentPort,
   files : &FilePort,
@@ -182,22 +182,19 @@ async fn save_attachment(
   path~ : String,
   max_size~ : Int64,
 ) -> @mcp.ToolResult {
-  let content = port.get_attachment(target, filename, max_size) catch {
-    TooLarge(..) =>
+  let mut size = 0L
+  let written = files.save(path, sink => {
+    let received = port.get_attachment(target, filename, sink, max_size)
+    if received.size > max_size {
+      raise @trac.TooLarge(limit=max_size)
+    }
+    size = received.size
+  }) catch {
+    @trac.TooLarge(..) =>
       return local_failure([
         "attachment \{filename} exceeds the max_size limit of \{max_size} bytes; nothing was written to \{path}",
       ])
-    error => return failure_of(error)
-  }
-  let size = content.length().to_int64()
-  if size > max_size {
-    return local_failure([
-      "attachment \{filename} is \{size} bytes, which exceeds the max_size limit of \{max_size} bytes; nothing was written to \{path}",
-    ])
-  }
-  let written = files.save(path, file => file.write(content)) catch {
-    FileError(message~) => return local_failure([message])
-    error => raise error
+    error => return streamed_failure(error)
   }
   success({
     "path": Json(written),

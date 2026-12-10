@@ -54,29 +54,20 @@ pub fn new(
 ///|
 /// Low-level escape hatch for RPC methods the typed functions do not cover.
 /// Calls `rpc_method` with `params` and returns its result, with datetimes as ISO 8601 text.
-/// `reply_limit` bounds how many bytes of a successful answer are read, the whole JSON-RPC reply included;
-/// without it the answer is read however long it is.
 ///
 /// # Raises
 /// `Fault` when Trac reports an error, `Http` when the answer's status is not 200,
-/// `Decode` when the answer is not a JSON-RPC reply, `TooLarge` when the answer exceeds `reply_limit`,
-/// and `Transport` on any other failure.
+/// `Decode` when the answer is not a JSON-RPC reply, and `Transport` on any other failure.
 pub async fn call(
   trac : Trac,
   rpc_method : String,
   params : Array[Json],
-  reply_limit? : Int64,
 ) -> Json raise TracError {
   let data = @utf8.encode(envelope(rpc_method, params).stringify())
   let (status, text) = trac.exchange(
     data.length().to_int64(),
     body => body.write(data),
-    // Bounds only a 200 answer, since `interpret` reports any other status by
-    // the status alone, and a rejected login must not read as too large.
-    (response, reply) => {
-      let limit = if response.code == 200 { reply_limit } else { None }
-      (response.code, read_reply(reply, limit?))
-    },
+    (response, reply) => (response.code, read_reply(reply)),
   ) catch {
     error => raise transport_failure(error)
   }
@@ -129,18 +120,20 @@ async fn[T] Trac::exchange(
 }
 
 ///|
-/// Counts the bytes as they arrive, because a reply declares no size that
-/// could be checked before reading it.
-async fn read_reply(reader : &@io.Reader, limit? : Int64) -> String {
-  guard limit is Some(limit) else { return reader.read_all().text() }
+/// Counts the bytes as they arrive, `head` included, because a reply need not
+/// declare a size that could be checked before reading it.
+async fn read_reply(
+  reader : &@io.Reader,
+  head~ : Bytes = b"",
+  limit? : Int64,
+) -> String {
   let buffer = Buffer()
-  let mut read = 0L
+  buffer.write_bytes(head)
   while reader.read_some() is Some(chunk) {
-    read += chunk.length().to_int64()
-    if read > limit {
+    buffer.write_bytes(chunk)
+    if limit is Some(limit) && buffer.length().to_int64() > limit {
       raise TooLarge(limit~)
     }
-    buffer.write_bytes(chunk)
   }
   let body : &@io.Data = buffer.to_bytes()
   body.text()

@@ -36,14 +36,36 @@ async test "a wiki attachment is put without replacing unless replace is set" {
 }
 
 ///|
+/// Collects what is written to it.
+struct Collector {
+  buffer : Buffer
+}
+
+///|
+impl @io.Writer for Collector with fn write_once(self, buf, offset~, len~) {
+  self.buffer.write_bytesview(buf[offset:offset + len])
+  len
+}
+
+///|
+/// The stand-in Trac lays its reply out as `stringify` does, unlike
+/// TracXMLRPC, so the content arrives through the buffered fallback.
 async fn get_from_stub(content : Bytes, max_size : Int64) -> Bytes {
-  let mut got = b""
+  let sink = Collector::{ buffer: Buffer(), }
   ignore(
     @stub.record(_ => @trac.binary(content), trac => {
-      got = @attachments.get(trac, Wiki("Guide"), "a.bin", max_size~)
+      let received = @attachments.get(
+        trac,
+        Wiki("Guide"),
+        "a.bin",
+        sink,
+        max_size~,
+      )
+      assert_false(received.streamed)
+      assert_eq(received.size, content.length().to_int64())
     }),
   )
-  got
+  sink.buffer.to_bytes()
 }
 
 ///|

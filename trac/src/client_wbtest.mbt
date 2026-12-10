@@ -74,3 +74,16 @@ test "a too large reply keeps its case while any other failure becomes a transpo
   }
   assert_true(message.contains("connection reset"), msg=message)
 }
+
+///|
+async test "a reply counts the bytes read before it against the limit" {
+  let within = @io.MemoryReader(w => w.write("cd"))
+  assert_eq(read_reply(within, head=b"ab", limit=4L), "abcd")
+  let over = @io.MemoryReader(w => w.write("cde"))
+  try read_reply(over, head=b"ab", limit=4L) catch {
+    TooLarge(limit~) => assert_eq(limit, 4L)
+    error => fail("\{error}")
+  } noraise {
+    text => fail("a reply over the limit was read: \{text}")
+  }
+}

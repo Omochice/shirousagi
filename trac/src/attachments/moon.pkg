@@ -9,8 +9,4 @@ import {
   "omochice/trac/internal/stub",
 } for "test"
 
-import {
-  "moonbitlang/core/encoding/base64",
-} for "wbtest"
-
 supported_targets = "+native"

@@ -10,7 +10,7 @@ import {
 // Values
 pub async fn delete(@trac.Trac, Target, String) -> Unit raise @trac.TracError
 
-pub async fn get(@trac.Trac, Target, String, max_size? : Int64) -> Bytes raise @trac.TracError
+pub async fn get(@trac.Trac, Target, String, &@io.Writer, max_size? : Int64) -> @trac.Received
 
 pub async fn list(@trac.Trac, Target) -> Array[@json.Json] raise @trac.TracError
 
