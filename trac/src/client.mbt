@@ -67,7 +67,17 @@ pub async fn call(
   params : Array[Json],
   reply_limit? : Int64,
 ) -> Json raise TracError {
-  let (status, text) = trac.exchange(envelope(rpc_method, params), reply_limit?) catch {
+  let data = @utf8.encode(envelope(rpc_method, params).stringify())
+  let (status, text) = trac.exchange(
+    data.length().to_int64(),
+    body => body.write(data),
+    // Bounds only a 200 answer, since `interpret` reports any other status by
+    // the status alone, and a rejected login must not read as too large.
+    (response, reply) => {
+      let limit = if response.code == 200 { reply_limit } else { None }
+      (response.code, read_reply(reply, limit?))
+    },
+  ) catch {
     error => raise transport_failure(error)
   }
   interpret(status, text)
@@ -84,27 +94,26 @@ fn transport_failure(error : Error) -> TracError {
 }
 
 ///|
-/// Bounds only a 200 answer, since `interpret` reports any other status by the
-/// status alone, and a rejected login must not read as too large.
-async fn Trac::exchange(
+/// Posts a request body of `length` bytes, which `send` writes, and hands the
+/// answer to `receive`.
+async fn[T] Trac::exchange(
   self : Trac,
-  body : Json,
-  reply_limit? : Int64,
-) -> (Int32, String) {
+  length : Int64,
+  send : async (&@io.Writer) -> Unit,
+  receive : async (@http.Response, &@io.Reader) -> T,
+) -> T {
   let client = @http.Client(self.endpoint.origin, headers={
     "Authorization": self.authorization,
     "Accept": "application/json",
   })
   defer client.close()
-  let data = @utf8.encode(body.stringify())
   client.request(Post, self.endpoint.rpc_target(), extra_headers={
     "Content-Type": "application/json",
-    "Content-Length": data.length().to_string(),
+    "Content-Length": length.to_string(),
   })
-  client.write(data)
+  send(client)
   let response = client.end_request()
-  let limit = if response.code == 200 { reply_limit } else { None }
-  (response.code, read_reply(client, limit?))
+  receive(response, client)
 }
 
 ///|
