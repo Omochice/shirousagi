@@ -32,16 +32,19 @@ async fn discard(file : @fs.File, path : String) -> Unit noraise + nocancel {
 }
 
 ///|
-async fn save_new(path : String, content : Bytes) -> String {
+async fn save_new(path : String, fill : async (&@io.Writer) -> Unit) -> String {
   let file = @fs.create(path, allow_existing=false)
   // Registered only once `create` has succeeded, so a refusal to replace an
   // existing file never removes that file.
   let mut complete = false
   defer (if !complete { discard(file, path) })
-  file.write(content)
-  complete = true
+  fill(file)
   file.close()
-  @fs.realpath(path)
+  let saved = @fs.realpath(path)
+  // Set only after `realpath`, so a save reported as failed leaves no file to
+  // block the retry.
+  complete = true
+  saved
 }
 
 ///|
@@ -65,18 +68,41 @@ async fn read_bounded(
 }
 
 ///|
-async fn load_regular(path : String, max_size : Int64) -> Bytes {
+/// A file being read, whose read failures name the file as the open did.
+priv struct NamedReader {
+  file : @fs.File
+  path : String
+}
+
+///|
+impl @io.Reader for NamedReader with fn _get_internal_buffer(self) {
+  @io.Reader::_get_internal_buffer(self.file)
+}
+
+///|
+impl @io.Reader for NamedReader with fn _direct_read(
+  self,
+  buf,
+  offset~,
+  max_len~,
+) {
+  naming_os_errors(self.path, () => {
+    @io.Reader::_direct_read(self.file, buf, offset~, max_len~)
+  })
+}
+
+///|
+async fn open_regular(path : String) -> LocalContent {
   let kind = @fs.kind(path)
   guard kind == Regular else {
     raise FileError(message="\{path} is not a regular file")
   }
   let file = @fs.open(path, mode=ReadOnly)
-  defer file.close()
-  let size = file.size()
-  if size > max_size {
-    raise too_large(path, max_size)
+  let size = {
+    errdefer file.close()
+    file.size()
   }
-  read_bounded(file, path, max_size)
+  { size, reader: NamedReader::{ file, path, }, close: () => file.close(), }
 }
 
 ///|
@@ -90,14 +116,14 @@ async fn[T] naming_os_errors(path : String, op : async () -> T) -> T {
 }
 
 ///|
-pub impl FilePort for LocalFile with fn save(_, path, content) {
-  naming_os_errors(path, () => save_new(path, content))
+pub impl FilePort for LocalFile with fn save(_, path, fill) {
+  naming_os_errors(path, () => save_new(path, fill))
 }
 
 ///|
-pub impl FilePort for LocalFile with fn load(_, path, max_size) {
-  naming_os_errors(path, () => load_regular(path, max_size))
+pub impl FilePort for LocalFile with fn open(_, path) {
+  naming_os_errors(path, () => open_regular(path))
 }
 
 ///|
-pub extend LocalFile with FilePort::{save, load}
+pub extend LocalFile with FilePort::{save, open}

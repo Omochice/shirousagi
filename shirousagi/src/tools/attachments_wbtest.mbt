@@ -76,9 +76,26 @@ impl AttachmentPort for FakeAttachments with fn delete_attachment(
 }
 
 ///|
+/// Collects what is written to it, standing in for a file on disk.
+struct Collector {
+  buffer : Buffer
+}
+
+///|
+fn Collector::new() -> Collector {
+  { buffer: Buffer(), }
+}
+
+///|
+impl @io.Writer for Collector with fn write_once(self, buf, offset~, len~) {
+  self.buffer.write_bytesview(buf[offset:offset + len])
+  len
+}
+
+///|
 struct FakeFiles {
   saved : Array[(String, Bytes)]
-  loaded : Array[(String, Int64)]
+  opened : Array[String]
   save_failure : String?
   missing : Bool
   content : Bytes
@@ -86,33 +103,29 @@ struct FakeFiles {
 
 ///|
 fn FakeFiles::new(save_failure? : String, missing~ : Bool = false) -> FakeFiles {
-  { saved: [], loaded: [], save_failure, missing, content: b"\xe3\x81\x82", }
+  { saved: [], opened: [], save_failure, missing, content: b"\xe3\x81\x82", }
 }
 
 ///|
-impl FilePort for FakeFiles with fn save(self, path, content) {
+impl FilePort for FakeFiles with fn save(self, path, fill) {
   if self.save_failure is Some(message) {
     raise FileError(message~)
   }
-  self.saved.push((path, content))
+  let file = Collector::new()
+  fill(file)
+  self.saved.push((path, file.buffer.to_bytes()))
   "/abs/" + path
 }
 
 ///|
-/// Bounds the content in bytes as `LocalFile` does, so that a limit between
-/// the character count and the byte count of the content fails here as it
-/// would on disk.
-impl FilePort for FakeFiles with fn load(self, path, max_size) {
-  self.loaded.push((path, max_size))
+impl FilePort for FakeFiles with fn open(self, path) {
+  self.opened.push(path)
   if self.missing {
     raise FileError(message="\{path}: No such file or directory")
   }
-  if self.content.length().to_int64() > max_size {
-    raise FileError(
-      message="\{path} exceeds the max_size limit of \{max_size} bytes",
-    )
-  }
-  self.content
+  let content = self.content
+  let reader = @io.MemoryReader(w => w.write(content))
+  { size: content.length().to_int64(), reader, close: () => reader.close(), }
 }
 
 ///|
@@ -247,7 +260,7 @@ async test "put sends the file at path and answers the stored filename" {
       "put": { "page": "WikiStart", "path": "e", "max_size": 3 },
     }),
   )
-  assert_eq(files.loaded, [("/work/report.txt", 52428800L), ("e", 3L)])
+  assert_eq(files.opened, ["/work/report.txt", "e"])
   assert_eq(fake.calls, [
     "put ticket:3 a.bin b\"\\xe3\\x81\\x82\" description=three bytes replace=true",
     "put wiki:WikiStart e b\"\\xe3\\x81\\x82\" description=- replace=-",

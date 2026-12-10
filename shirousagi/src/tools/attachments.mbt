@@ -195,7 +195,7 @@ async fn save_attachment(
       "attachment \{filename} is \{size} bytes, which exceeds the max_size limit of \{max_size} bytes; nothing was written to \{path}",
     ])
   }
-  let written = files.save(path, content) catch {
+  let written = files.save(path, file => file.write(content)) catch {
     FileError(message~) => return local_failure([message])
     error => raise error
   }
@@ -216,6 +216,20 @@ fn last_segment(path : String) -> String {
 }
 
 ///|
+async fn load_within(
+  files : &FilePort,
+  path : String,
+  max_size : Int64,
+) -> Bytes {
+  let content = files.open(path)
+  defer (content.close)()
+  if content.size > max_size {
+    raise too_large(path, max_size)
+  }
+  read_bounded(content.reader, path, max_size)
+}
+
+///|
 /// Reads the file before calling Trac, so a local refusal sends nothing.
 async fn attach_file(
   port : &AttachmentPort,
@@ -227,7 +241,7 @@ async fn attach_file(
   replace~ : Bool?,
   max_size~ : Int64,
 ) -> @mcp.ToolResult {
-  let content = files.load(path, max_size) catch {
+  let content = load_within(files, path, max_size) catch {
     FileError(message~) => return local_failure([message])
     error => raise error
   }

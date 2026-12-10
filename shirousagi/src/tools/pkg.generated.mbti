@@ -4,6 +4,7 @@ package "omochice/shirousagi/tools"
 import {
   "Omochice/mcp",
   "Omochice/schema",
+  "moonbitlang/async/io",
   "moonbitlang/core/json",
   "omochice/shirousagi/build",
   "omochice/trac",
@@ -41,11 +42,17 @@ pub suberror FileError {
 }
 
 // Types and methods
+pub(all) struct LocalContent {
+  size : Int64
+  reader : &@io.Reader
+  close : () -> Unit
+}
+
 pub struct LocalFile {
 }
-pub async fn LocalFile::load(Self, String, Int64) -> Bytes
 pub fn LocalFile::new() -> Self
-pub async fn LocalFile::save(Self, String, Bytes) -> String
+pub async fn LocalFile::open(Self, String) -> LocalContent
+pub async fn LocalFile::save(Self, String, async (&@io.Writer) -> Unit) -> String
 pub impl FilePort for LocalFile
 
 pub(all) enum Mode {
@@ -84,8 +91,8 @@ pub(open) trait EnumPort {
 pub impl EnumPort for @trac.Trac
 
 pub(open) trait FilePort {
-  async fn save(Self, String, Bytes) -> String
-  async fn load(Self, String, Int64) -> Bytes
+  async fn save(Self, String, async (&@io.Writer) -> Unit) -> String
+  async fn open(Self, String) -> LocalContent
 }
 
 pub(open) trait MilestonePort {
