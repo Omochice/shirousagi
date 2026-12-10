@@ -83,3 +83,37 @@ async test "read_bounded stops at max_size even when the stream outgrows the siz
   let exact = @io.MemoryReader(w => w.write(b"abc"))
   assert_eq(read_bounded(exact, "exact.txt", 3L), b"abc")
 }
+
+///|
+async test "LocalFile save removes the partial file when fill fails" {
+  let dir = scratch_dir("save-failed")
+  defer @fs.rmdir(dir, recursive=true)
+  let path = dir + "/partial.bin"
+  try
+    LocalFile::new().save(path, file => {
+      file.write(b"\xff\x00")
+      fail("the download broke")
+    })
+  catch {
+    Failure(message) => assert_true(message.contains("the download broke"))
+    error => fail("\{error}")
+  } noraise {
+    _ => fail("a failed fill was saved")
+  }
+  assert_false(@fs.exists(path), msg="\{path} was left behind")
+}
+
+///|
+async test "LocalFile save removes the partial file when it is cancelled" {
+  let dir = scratch_dir("save-cancelled")
+  defer @fs.rmdir(dir, recursive=true)
+  let path = dir + "/partial.bin"
+  let saved = @async.with_timeout_opt(50, () => {
+    LocalFile::new().save(path, file => {
+      file.write(b"\xff\x00")
+      @async.sleep(60_000)
+    })
+  })
+  assert_true(saved is None, msg="the save outlived its timeout")
+  assert_false(@fs.exists(path), msg="\{path} was left behind")
+}
