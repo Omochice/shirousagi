@@ -1,4 +1,27 @@
 ///|
+/// Attaches `content` from memory, as `@attachments.put` takes a stream.
+async fn put_bytes(
+  trac : @trac.Trac,
+  target : @attachments.Target,
+  filename : String,
+  content : Bytes,
+  description? : String,
+  replace? : Bool,
+) -> String {
+  let reader = @io.MemoryReader(w => w.write(content))
+  defer reader.close()
+  trac
+  |> @attachments.put(
+    target,
+    filename,
+    reader,
+    content.length().to_int64(),
+    description?,
+    replace?,
+  )
+}
+
+///|
 async test "a ticket attachment keeps bytes that are not UTF-8 and is renamed rather than overwritten" {
   let trac = @livetest.admin()
   let id = trac
@@ -10,11 +33,11 @@ async test "a ticket attachment keeps bytes that are not UTF-8 and is renamed ra
   let target : @attachments.Target = Ticket(id)
   let content = b"\xff\x00\xfe"
   inspect(
-    trac |> @attachments.put(target, "a.bin", content, description="raw"),
+    trac |> put_bytes(target, "a.bin", content, description="raw"),
     content="a.bin",
   )
   assert_eq(trac |> @attachments.get(target, "a.bin"), content)
-  inspect(trac |> @attachments.put(target, "a.bin", b"\x01"), content="a.2.bin")
+  inspect(trac |> put_bytes(target, "a.bin", b"\x01"), content="a.2.bin")
   let rows = trac |> @attachments.list(target)
   guard rows
     is [
@@ -47,10 +70,10 @@ async test "a wiki attachment on a nested page lists by its bare filename" {
   trac |> @wiki.put(page, "attached\n")
   defer @livetest.cleanup(() => trac |> @wiki.delete(page))
   let target : @attachments.Target = Wiki(page)
-  inspect(trac |> @attachments.put(target, "p.bin", b"\xff"), content="p.bin")
+  inspect(trac |> put_bytes(target, "p.bin", b"\xff"), content="p.bin")
   assert_eq(trac |> @attachments.get(target, "p.bin"), b"\xff")
   inspect(
-    trac |> @attachments.put(target, "p.bin", b"\x00", replace=true),
+    trac |> put_bytes(target, "p.bin", b"\x00", replace=true),
     content="p.bin",
   )
   assert_eq(trac |> @attachments.get(target, "p.bin"), b"\x00")

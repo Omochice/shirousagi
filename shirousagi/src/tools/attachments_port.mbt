@@ -8,14 +8,16 @@ pub(open) trait AttachmentPort {
     filename : String,
     max_size : Int64,
   ) -> Bytes raise @trac.TracError
+  /// Sends the `size` bytes `content` yields; whatever `content` raises passes through unchanged.
   async fn put_attachment(
     Self,
     target : @attachments.Target,
     filename : String,
-    content : Bytes,
+    content : &@io.Reader,
+    size : Int64,
     description? : String,
     replace? : Bool,
-  ) -> String raise @trac.TracError
+  ) -> String
   async fn delete_attachment(
     Self,
     target : @attachments.Target,
@@ -44,10 +46,12 @@ pub impl AttachmentPort for @trac.Trac with fn put_attachment(
   target,
   filename,
   content,
+  size,
   description?,
   replace?,
 ) {
-  self |> @attachments.put(target, filename, content, description?, replace?)
+  self
+  |> @attachments.put(target, filename, content, size, description?, replace?)
 }
 
 ///|

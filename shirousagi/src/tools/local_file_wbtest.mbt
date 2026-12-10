@@ -74,17 +74,6 @@ async test "LocalFile open refuses a missing file" {
 }
 
 ///|
-async test "read_bounded stops at max_size even when the stream outgrows the size seen before reading" {
-  let reader = @io.MemoryReader(w => w.write(b"abc"))
-  let message = file_error_message(() => {
-    ignore(read_bounded(reader, "grown.txt", 2L))
-  })
-  assert_eq(message, "grown.txt exceeds the max_size limit of 2 bytes")
-  let exact = @io.MemoryReader(w => w.write(b"abc"))
-  assert_eq(read_bounded(exact, "exact.txt", 3L), b"abc")
-}
-
-///|
 async test "LocalFile save removes the partial file when fill fails" {
   let dir = scratch_dir("save-failed")
   defer @fs.rmdir(dir, recursive=true)

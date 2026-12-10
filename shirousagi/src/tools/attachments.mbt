@@ -216,21 +216,24 @@ fn last_segment(path : String) -> String {
 }
 
 ///|
-async fn load_within(
-  files : &FilePort,
-  path : String,
-  max_size : Int64,
-) -> Bytes {
-  let content = files.open(path)
-  defer (content.close)()
-  if content.size > max_size {
-    raise too_large(path, max_size)
+/// The failure payload of an exchange that streams a local file, which fails
+/// either as the file or as Trac.
+/// Anything else, a bug above all, is raised rather than shown to the model.
+fn streamed_failure(error : Error) -> @mcp.ToolResult raise {
+  match error {
+    FileError(message~) => local_failure([message])
+    @trac.Fault(..) as e => failure_of(e)
+    @trac.Http(..) as e => failure_of(e)
+    @trac.Decode(..) as e => failure_of(e)
+    @trac.Transport(..) as e => failure_of(e)
+    @trac.InvalidArgument(..) as e => failure_of(e)
+    @trac.TooLarge(..) as e => failure_of(e)
+    _ => raise error
   }
-  read_bounded(content.reader, path, max_size)
 }
 
 ///|
-/// Reads the file before calling Trac, so a local refusal sends nothing.
+/// Checks the size before calling Trac, so a local refusal sends nothing.
 async fn attach_file(
   port : &AttachmentPort,
   files : &FilePort,
@@ -241,24 +244,27 @@ async fn attach_file(
   replace~ : Bool?,
   max_size~ : Int64,
 ) -> @mcp.ToolResult {
-  let content = load_within(files, path, max_size) catch {
-    FileError(message~) => return local_failure([message])
-    error => raise error
+  let content = files.open(path) catch {
+    error => return streamed_failure(error)
+  }
+  defer (content.close)()
+  if content.size > max_size {
+    return local_failure([
+      "\{path} exceeds the max_size limit of \{max_size} bytes",
+    ])
   }
   let name = filename.unwrap_or_else(() => last_segment(path))
   let stored = port.put_attachment(
     target,
     name,
-    content,
+    content.reader,
+    content.size,
     description?,
     replace?,
   ) catch {
-    error => return failure_of(error)
+    error => return streamed_failure(error)
   }
-  success({
-    "filename": Json(stored),
-    "size": Json(ByteSize(content.length().to_int64())),
-  })
+  success({ "filename": Json(stored), "size": Json(ByteSize(content.size)) })
 }
 
 ///|

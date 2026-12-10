@@ -16,11 +16,6 @@ fn os_failure(path : String, error : @os_error.OSError) -> FileError {
 }
 
 ///|
-fn too_large(path : String, max_size : Int64) -> FileError {
-  FileError(message="\{path} exceeds the max_size limit of \{max_size} bytes")
-}
-
-///|
 /// Runs from a `defer` because cancellation is a signal that `catch` cannot see.
 /// Best-effort, so a failed removal cannot hide the error that explains why the
 /// write stopped.
@@ -45,26 +40,6 @@ async fn save_new(path : String, fill : async (&@io.Writer) -> Unit) -> String {
   // block the retry.
   complete = true
   saved
-}
-
-///|
-/// Counts the bytes as they arrive because the file can grow after its size
-/// was checked.
-async fn read_bounded(
-  reader : &@io.Reader,
-  path : String,
-  max_size : Int64,
-) -> Bytes {
-  let buffer = Buffer()
-  let mut read = 0L
-  while reader.read_some() is Some(chunk) {
-    read += chunk.length().to_int64()
-    if read > max_size {
-      raise too_large(path, max_size)
-    }
-    buffer.write_bytes(chunk)
-  }
-  buffer.to_bytes()
 }
 
 ///|

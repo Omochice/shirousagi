@@ -84,13 +84,25 @@ pub async fn call(
 }
 
 ///|
-/// Keeps `TooLarge` apart from a broken connection, because the caller set
-/// that limit and reports it differently.
+/// Keeps a failure the SDK raised itself apart from a broken connection, such
+/// as `TooLarge` for a limit the caller set, because each reports differently.
 fn transport_failure(error : Error) -> TracError {
   match error {
-    TooLarge(..) as too_large => too_large
+    Fault(..) as e => e
+    Http(..) as e => e
+    Decode(..) as e => e
+    Transport(..) as e => e
+    InvalidArgument(..) as e => e
+    TooLarge(..) as e => e
     _ => Transport(message="\{error}")
   }
+}
+
+///|
+/// A failure of a reader or writer the caller handed in, carried through an
+/// exchange so that it reaches the caller unchanged instead of as `Transport`.
+priv suberror CallerFailure {
+  CallerFailure(Error)
 }
 
 ///|

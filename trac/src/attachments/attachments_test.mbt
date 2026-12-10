@@ -1,11 +1,27 @@
 ///|
 async fn sent_replace(target : @attachments.Target) -> Json {
+  let content = b"\xff\x00x"
   let requests = @stub.record(_ => "a.bin", trac => {
-    ignore(@attachments.put(trac, target, "a.bin", b"x"))
+    let reader = @io.MemoryReader(w => w.write(content))
+    defer reader.close()
+    ignore(@attachments.put(trac, target, "a.bin", reader, 3L))
   })
-  guard requests is [{ "params": [_, _, _, _, replace], .. }] else {
+  guard requests
+    is [
+      {
+        "params": [
+          _,
+          "a.bin",
+          _,
+          { "__jsonclass__": ["binary", String(encoded)], .. },
+          replace,
+        ],
+        ..
+      },
+    ] else {
     fail(Json::array(requests).stringify())
   }
+  assert_eq(@base64.decode(encoded), content)
   replace
 }
 

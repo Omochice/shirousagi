@@ -51,6 +51,7 @@ impl AttachmentPort for FakeAttachments with fn put_attachment(
   target,
   filename,
   content,
+  size,
   description?,
   replace?,
 ) {
@@ -60,8 +61,9 @@ impl AttachmentPort for FakeAttachments with fn put_attachment(
     Some(false) => "false"
     None => "-"
   }
+  let bytes = content.read_all().binary()
   self.record(
-    "put \{target_label(target)} \{filename} \{content} description=\{description} replace=\{replace}",
+    "put \{target_label(target)} \{filename} \{bytes} size=\{size} description=\{description} replace=\{replace}",
   )
   "a.2.bin"
 }
@@ -96,14 +98,28 @@ impl @io.Writer for Collector with fn write_once(self, buf, offset~, len~) {
 struct FakeFiles {
   saved : Array[(String, Bytes)]
   opened : Array[String]
+  mut closed : Int32
   save_failure : String?
   missing : Bool
+  unreadable : Bool
   content : Bytes
 }
 
 ///|
-fn FakeFiles::new(save_failure? : String, missing~ : Bool = false) -> FakeFiles {
-  { saved: [], opened: [], save_failure, missing, content: b"\xe3\x81\x82", }
+fn FakeFiles::new(
+  save_failure? : String,
+  missing~ : Bool = false,
+  unreadable~ : Bool = false,
+) -> FakeFiles {
+  {
+    saved: [],
+    opened: [],
+    closed: 0,
+    save_failure,
+    missing,
+    unreadable,
+    content: b"\xe3\x81\x82",
+  }
 }
 
 ///|
@@ -124,8 +140,22 @@ impl FilePort for FakeFiles with fn open(self, path) {
     raise FileError(message="\{path}: No such file or directory")
   }
   let content = self.content
-  let reader = @io.MemoryReader(w => w.write(content))
-  { size: content.length().to_int64(), reader, close: () => reader.close(), }
+  let unreadable = self.unreadable
+  let reader = @io.MemoryReader(w => {
+    w.write(content[:1])
+    if unreadable {
+      raise FileError(message="\{path}: Input/output error")
+    }
+    w.write(content[1:])
+  })
+  {
+    size: content.length().to_int64(),
+    reader,
+    close: () => {
+      self.closed += 1
+      reader.close()
+    },
+  }
 }
 
 ///|
@@ -261,9 +291,10 @@ async test "put sends the file at path and answers the stored filename" {
     }),
   )
   assert_eq(files.opened, ["/work/report.txt", "e"])
+  assert_eq(files.closed, 2)
   assert_eq(fake.calls, [
-    "put ticket:3 a.bin b\"\\xe3\\x81\\x82\" description=three bytes replace=true",
-    "put wiki:WikiStart e b\"\\xe3\\x81\\x82\" description=- replace=-",
+    "put ticket:3 a.bin b\"\\xe3\\x81\\x82\" size=3 description=three bytes replace=true",
+    "put wiki:WikiStart e b\"\\xe3\\x81\\x82\" size=3 description=- replace=-",
   ])
 }
 
@@ -291,7 +322,8 @@ async test "put names the attachment after the last segment of path by default" 
 ///|
 async test "put counts max_size in bytes and refuses a larger file before reaching Trac" {
   let fake = FakeAttachments::new()
-  let tools = attachments_tools(fake)
+  let files = FakeFiles::new()
+  let tools = attachments_tools(fake, files~)
   let refused = call_tool(tools, "trac_attachments", {
     "put": { "ticket": 3, "path": "a.txt", "max_size": 2 },
   })
@@ -300,6 +332,7 @@ async test "put counts max_size in bytes and refuses a larger file before reachi
     refused.text,
     "{\"status\":0,\"errors\":[\"a.txt exceeds the max_size limit of 2 bytes\"]}",
   )
+  assert_eq(files.closed, 1)
   assert_eq(fake.calls, [])
   let accepted = call_tool(tools, "trac_attachments", {
     "put": { "ticket": 3, "path": "a.txt", "max_size": 3 },
@@ -322,6 +355,22 @@ async test "put reports a local file failure as a failure payload" {
     "{\"status\":0,\"errors\":[\"gone.txt: No such file or directory\"]}",
   )
   assert_eq(fake.calls, [])
+}
+
+///|
+async test "put reports a failure reading the local file midway as a failure payload" {
+  let files = FakeFiles::new(unreadable=true)
+  let called = call_tool(
+    attachments_tools(FakeAttachments::new(), files~),
+    "trac_attachments",
+    { "put": { "ticket": 3, "path": "flaky.txt" } },
+  )
+  assert_eq(called.is_error, true)
+  assert_eq(
+    called.text,
+    "{\"status\":0,\"errors\":[\"flaky.txt: Input/output error\"]}",
+  )
+  assert_eq(files.closed, 1)
 }
 
 ///|
