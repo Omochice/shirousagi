@@ -12,7 +12,11 @@ fn python_reply(content : Bytes) -> Bytes {
 /// The same reply laid out as MoonBit's `stringify` writes it, which the
 /// streaming reader does not recognise.
 fn compact_reply(content : Bytes) -> Bytes {
-  let reply : Json = { "result": binary(content), "error": null, "id": 1 }
+  let reply : Json = {
+    "result": { "__jsonclass__": ["binary", Json(@base64.encode(content))] },
+    "error": null,
+    "id": 1,
+  }
   @utf8.encode(reply.stringify())
 }
 
