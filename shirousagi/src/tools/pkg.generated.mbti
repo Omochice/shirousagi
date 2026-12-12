@@ -4,6 +4,7 @@ package "omochice/shirousagi/tools"
 import {
   "Omochice/mcp",
   "Omochice/schema",
+  "moonbitlang/async/io",
   "moonbitlang/core/json",
   "omochice/shirousagi/build",
   "omochice/trac",
@@ -15,7 +16,7 @@ import {
 }
 
 // Values
-pub fn attachments_tool(&AttachmentPort, Mode) -> @mcp.Tool
+pub fn attachments_tool(&AttachmentPort, &FilePort, Mode) -> @mcp.Tool
 
 pub fn components_tool(&ComponentPort, Mode) -> @mcp.Tool
 
@@ -36,8 +37,24 @@ pub fn versions_tool(&VersionPort, Mode) -> @mcp.Tool
 pub fn wiki_tool(&WikiPort, Mode) -> @mcp.Tool
 
 // Errors
+pub suberror FileError {
+  FileError(message~ : String)
+}
 
 // Types and methods
+pub(all) struct LocalContent {
+  size : Int64
+  reader : &@io.Reader
+  close : () -> Unit
+}
+
+pub struct LocalFile {
+}
+pub fn LocalFile::new() -> Self
+pub async fn LocalFile::open(Self, String) -> LocalContent
+pub async fn LocalFile::save(Self, String, async (&@io.Writer) -> Unit) -> String
+pub impl FilePort for LocalFile
+
 pub(all) enum Mode {
   Full
   Readonly
@@ -48,8 +65,8 @@ pub(all) enum Mode {
 // Traits
 pub(open) trait AttachmentPort {
   async fn attachments(Self, @attachments.Target) -> Array[@json.Json] raise @trac.TracError
-  async fn get_attachment(Self, @attachments.Target, String) -> Bytes raise @trac.TracError
-  async fn put_attachment(Self, @attachments.Target, String, Bytes, description? : String, replace? : Bool) -> String raise @trac.TracError
+  async fn get_attachment(Self, @attachments.Target, String, &@io.Writer, Int64) -> @trac.Received
+  async fn put_attachment(Self, @attachments.Target, String, &@io.Reader, Int64, description? : String, replace? : Bool) -> String
   async fn delete_attachment(Self, @attachments.Target, String) -> Unit raise @trac.TracError
 }
 pub impl AttachmentPort for @trac.Trac
@@ -72,6 +89,11 @@ pub(open) trait EnumPort {
   async fn delete_enum(Self, @enums.Kind, String) -> Unit raise @trac.TracError
 }
 pub impl EnumPort for @trac.Trac
+
+pub(open) trait FilePort {
+  async fn save(Self, String, async (&@io.Writer) -> Unit) -> String
+  async fn open(Self, String) -> LocalContent
+}
 
 pub(open) trait MilestonePort {
   async fn milestone_names(Self) -> Array[String] raise @trac.TracError

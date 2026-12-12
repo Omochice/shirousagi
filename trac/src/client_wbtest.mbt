@@ -40,3 +40,50 @@ test "a username with a colon is refused because Basic authentication splits on 
     _ => fail("a username with `:` was accepted")
   }
 }
+
+///|
+async test "a reply without a limit is read in full" {
+  let reader = @io.MemoryReader(w => w.write("{\"result\":1}"))
+  assert_eq(read_reply(reader), "{\"result\":1}")
+}
+
+///|
+async test "a reply exactly as long as the limit is read in full" {
+  let reader = @io.MemoryReader(w => w.write("abcd"))
+  assert_eq(read_reply(reader, limit=4L), "abcd")
+}
+
+///|
+async test "a reply longer than the limit is refused as too large" {
+  let reader = @io.MemoryReader(w => w.write("abcd"))
+  try read_reply(reader, limit=3L) catch {
+    TooLarge(limit~) => assert_eq(limit, 3L)
+    error => fail("\{error}")
+  } noraise {
+    text => fail("a reply over the limit was read: \{text}")
+  }
+}
+
+///|
+test "a too large reply keeps its case while any other failure becomes a transport failure" {
+  guard transport_failure(TooLarge(limit=3L)) is TooLarge(limit=3L) else {
+    fail("a too large reply lost its case")
+  }
+  guard transport_failure(Failure("connection reset")) is Transport(message~) else {
+    fail("another failure kept its case")
+  }
+  assert_true(message.contains("connection reset"), msg=message)
+}
+
+///|
+async test "a reply counts the bytes read before it against the limit" {
+  let within = @io.MemoryReader(w => w.write("cd"))
+  assert_eq(read_reply(within, head=b"ab", limit=4L), "abcd")
+  let over = @io.MemoryReader(w => w.write("cde"))
+  try read_reply(over, head=b"ab", limit=4L) catch {
+    TooLarge(limit~) => assert_eq(limit, 4L)
+    error => fail("\{error}")
+  } noraise {
+    text => fail("a reply over the limit was read: \{text}")
+  }
+}

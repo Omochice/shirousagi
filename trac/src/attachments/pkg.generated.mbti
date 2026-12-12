@@ -2,6 +2,7 @@
 package "omochice/trac/attachments"
 
 import {
+  "moonbitlang/async/io",
   "moonbitlang/core/json",
   "omochice/trac",
 }
@@ -9,11 +10,11 @@ import {
 // Values
 pub async fn delete(@trac.Trac, Target, String) -> Unit raise @trac.TracError
 
-pub async fn get(@trac.Trac, Target, String) -> Bytes raise @trac.TracError
+pub async fn get(@trac.Trac, Target, String, &@io.Writer, max_size? : Int64) -> @trac.Received
 
 pub async fn list(@trac.Trac, Target) -> Array[@json.Json] raise @trac.TracError
 
-pub async fn put(@trac.Trac, Target, String, BytesView, description? : String, replace? : Bool) -> String raise @trac.TracError
+pub async fn put(@trac.Trac, Target, String, &@io.Reader, Int64, description? : String, replace? : Bool) -> String
 
 // Errors
 

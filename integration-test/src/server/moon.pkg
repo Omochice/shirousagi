@@ -1,6 +1,8 @@
 import {
   "moonbitlang/async",
+  "moonbitlang/async/fs",
   "moonbitlang/async/io",
+  "moonbitlang/core/env",
   "moonbitlang/core/json",
   "omochice/integration-test/livetest",
   "Omochice/mcp",

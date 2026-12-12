@@ -63,25 +63,78 @@ pub async fn call(
   rpc_method : String,
   params : Array[Json],
 ) -> Json raise TracError {
-  let (status, text) = trac.exchange(envelope(rpc_method, params)) catch {
-    error => raise Transport(message="\{error}")
+  let data = @utf8.encode(envelope(rpc_method, params).stringify())
+  let (status, text) = trac.exchange(
+    data.length().to_int64(),
+    body => body.write(data),
+    (response, reply) => (response.code, read_reply(reply)),
+  ) catch {
+    error => raise transport_failure(error)
   }
   interpret(status, text)
 }
 
 ///|
-async fn Trac::exchange(self : Trac, body : Json) -> (Int32, String) {
+/// Keeps a failure the SDK raised itself apart from a broken connection, such
+/// as `TooLarge` for a limit the caller set, because each reports differently.
+fn transport_failure(error : Error) -> TracError {
+  match error {
+    Fault(..) as e => e
+    Http(..) as e => e
+    Decode(..) as e => e
+    Transport(..) as e => e
+    InvalidArgument(..) as e => e
+    TooLarge(..) as e => e
+    _ => Transport(message="\{error}")
+  }
+}
+
+///|
+/// A failure of a reader or writer the caller handed in, carried through an
+/// exchange so that it reaches the caller unchanged instead of as `Transport`.
+priv suberror CallerFailure {
+  CallerFailure(Error)
+}
+
+///|
+/// Posts a request body of `length` bytes, which `send` writes, and hands the
+/// answer to `receive`.
+async fn[T] Trac::exchange(
+  self : Trac,
+  length : Int64,
+  send : async (&@io.Writer) -> Unit,
+  receive : async (@http.Response, &@io.Reader) -> T,
+) -> T {
   let client = @http.Client(self.endpoint.origin, headers={
     "Authorization": self.authorization,
     "Accept": "application/json",
   })
   defer client.close()
-  let data = @utf8.encode(body.stringify())
   client.request(Post, self.endpoint.rpc_target(), extra_headers={
     "Content-Type": "application/json",
-    "Content-Length": data.length().to_string(),
+    "Content-Length": length.to_string(),
   })
-  client.write(data)
+  send(client)
   let response = client.end_request()
-  (response.code, client.read_all().text())
+  receive(response, client)
+}
+
+///|
+/// Counts the bytes as they arrive, `head` included, because a reply need not
+/// declare a size that could be checked before reading it.
+async fn read_reply(
+  reader : &@io.Reader,
+  head~ : Bytes = b"",
+  limit? : Int64,
+) -> String {
+  let buffer = Buffer()
+  buffer.write_bytes(head)
+  while reader.read_some() is Some(chunk) {
+    buffer.write_bytes(chunk)
+    if limit is Some(limit) && buffer.length().to_int64() > limit {
+      raise TooLarge(limit~)
+    }
+  }
+  let body : &@io.Data = buffer.to_bytes()
+  body.text()
 }

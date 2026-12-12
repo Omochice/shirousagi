@@ -4,7 +4,8 @@
 /// `Http` is an answer whose status is not 200, such as 401 for a rejected login;
 /// `Decode` is a 200 answer that is not a JSON-RPC reply;
 /// `Transport` is any other failure without an HTTP status (connection, TLS, an unusable endpoint);
-/// `InvalidArgument` is a request the SDK refused to send.
+/// `InvalidArgument` is a request the SDK refused to send, or stopped sending because its content disagreed with its declared size;
+/// `TooLarge` is an answer longer than the limit, in bytes, the caller set for it.
 /// No case holds the request headers or the password.
 #derive(Debug, ToJson)
 pub(all) suberror TracError {
@@ -13,6 +14,7 @@ pub(all) suberror TracError {
   Decode(message~ : String)
   Transport(message~ : String)
   InvalidArgument(message~ : String)
+  TooLarge(limit~ : Int64)
 }
 
 ///|
@@ -32,6 +34,8 @@ pub impl Show for TracError with fn output(self, logger) {
     Http(status~) => logger.write_string("HTTP \{status}")
     Decode(message~) | Transport(message~) | InvalidArgument(message~) =>
       logger.write_string(message)
+    TooLarge(limit~) =>
+      logger.write_string("the answer exceeds the limit of \{limit} bytes")
   }
 }
 
