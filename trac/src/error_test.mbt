@@ -25,3 +25,9 @@ test "a failure without a code or status reads as its message alone" {
   let invalid : @trac.TracError = InvalidArgument(message="bad name")
   inspect(invalid, content="bad name")
 }
+
+///|
+test "a too large answer reads as the limit it exceeded" {
+  let error : @trac.TracError = TooLarge(limit=1024L)
+  inspect(error, content="the answer exceeds the limit of 1024 bytes")
+}

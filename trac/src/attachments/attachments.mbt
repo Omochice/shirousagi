@@ -36,51 +36,58 @@ pub async fn list(
 }
 
 ///|
-/// The content of attachment `filename` of `target`.
+/// Writes the content of attachment `filename` of `target` into `sink` and
+/// reports what it delivered.
+/// The content is decoded as Trac's reply arrives, so it never sits in memory whole.
+/// With `max_size`, content longer than that many bytes is refused before it reaches `sink`,
+/// and a reply too long to hold it is refused before it is read;
+/// `sink` may still hold the part written before a refusal.
 ///
 /// # Raises
-/// `Fault` with code 404 when there is no such attachment, otherwise as `@trac.call` does.
+/// `Fault` with code 404 when there is no such attachment,
+/// otherwise as `@trac.call_for_binary` does, whatever `sink` raises included.
 pub async fn get(
   trac : @trac.Trac,
   target : Target,
   filename : String,
-) -> Bytes raise @trac.TracError {
+  sink : &@io.Writer,
+  max_size? : Int64,
+) -> @trac.Received {
   let (rpc_method, params) = addressed("get", target, filename)
-  let json = trac |> @trac.call(rpc_method, params)
-  guard @trac.bytes_of(json) is Some(bytes) else {
-    raise @trac.unexpected(rpc_method)
-  }
-  bytes
+  trac |> @trac.call_for_binary(rpc_method, params, sink, max_size?)
 }
 
 ///|
-/// Stores `content` as attachment `filename` of `target` and returns the filename Trac stored it under.
+/// Stores the `size` bytes `content` yields as attachment `filename` of `target` and returns the filename Trac stored it under.
 /// Unless `replace` is set, Trac keeps an existing attachment of the same name and stores the new one
 /// under a numbered name, such as `a.2.bin` for `a.bin`.
+/// `content` stays the caller's to close, and is read a chunk at a time as it is sent.
 ///
 /// # Raises
-/// `Fault` when there is no such ticket or page or the user may not attach to it, otherwise as `@trac.call` does.
+/// `Fault` when there is no such ticket or page or the user may not attach to it,
+/// otherwise as `@trac.call_with_binary` does, whatever `content` raises included.
 pub async fn put(
   trac : @trac.Trac,
   target : Target,
   filename : String,
-  content : BytesView,
+  content : &@io.Reader,
+  size : Int64,
   description~ : String = "",
   replace~ : Bool = false,
-) -> String raise @trac.TracError {
+) -> String {
   let (rpc_method, owner) = match target {
     Ticket(id) => ("ticket.putAttachment", Json(id))
     // putAttachmentEx rather than putAttachment, because only it takes a description and `replace`.
     Wiki(page) => ("wiki.putAttachmentEx", Json(page))
   }
   let json = trac
-    |> @trac.call(rpc_method, [
-      owner,
-      Json(filename),
-      Json(description),
-      @trac.binary(content),
-      Json(replace),
-    ])
+    |> @trac.call_with_binary(
+      rpc_method,
+      before=[owner, Json(filename), Json(description)],
+      content,
+      size,
+      after=[Json(replace)],
+    )
   guard json is String(stored) else { raise @trac.unexpected(rpc_method) }
   stored
 }

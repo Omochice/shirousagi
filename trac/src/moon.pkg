@@ -1,13 +1,19 @@
 import {
   "moonbitlang/async/http",
+  "moonbitlang/async/io",
   "moonbitlang/core/debug",
   "moonbitlang/core/encoding/base64",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/json",
+  "moonbitlang/core/string",
 }
 
 import {
   "moonbitlang/async",
 } for "test"
+
+import {
+  "moonbitlang/async",
+} for "wbtest"
 
 supported_targets = "+native"

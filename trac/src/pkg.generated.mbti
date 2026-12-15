@@ -2,6 +2,7 @@
 package "omochice/trac"
 
 import {
+  "moonbitlang/async/io",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
 }
@@ -14,6 +15,10 @@ pub fn binary(BytesView) -> @json.Json
 pub fn bytes_of(@json.Json) -> Bytes?
 
 pub async fn call(Trac, String, Array[@json.Json]) -> @json.Json raise TracError
+
+pub async fn call_for_binary(Trac, String, Array[@json.Json], &@io.Writer, max_size? : Int64) -> Received
+
+pub async fn call_with_binary(Trac, String, before~ : Array[@json.Json], &@io.Reader, Int64, after~ : Array[@json.Json]) -> @json.Json
 
 pub fn datetime(String) -> @json.Json
 
@@ -41,6 +46,7 @@ pub(all) suberror TracError {
   Decode(message~ : String)
   Transport(message~ : String)
   InvalidArgument(message~ : String)
+  TooLarge(limit~ : Int64)
 }
 pub fn TracError::output(Self, &Logger) -> Unit
 pub fn TracError::to_json(Self) -> @json.Json
@@ -54,6 +60,11 @@ pub(all) enum Moment {
   Unset
 }
 pub fn Moment::to_wire(Self) -> @json.Json
+
+pub(all) struct Received {
+  size : Int64
+  streamed : Bool
+}
 
 pub struct Trac {
   // private fields

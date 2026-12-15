@@ -1,9 +1,11 @@
 import {
+  "moonbitlang/async/io",
   "omochice/trac",
 }
 
 import {
   "moonbitlang/async",
+  "moonbitlang/core/encoding/base64",
   "omochice/trac/internal/stub",
 } for "test"
 

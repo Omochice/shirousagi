@@ -1,5 +1,6 @@
 import {
   "moonbitlang/async",
+  "moonbitlang/async/io",
   "omochice/integration-test/livetest",
   "omochice/trac",
   "omochice/trac/attachments",

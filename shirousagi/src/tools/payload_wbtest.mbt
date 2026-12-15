@@ -51,6 +51,14 @@ test "a request the SDK refused to send has status 0" {
 }
 
 ///|
+test "an answer over the caller's limit has status 0 and names the limit" {
+  assert_eq(
+    text_of(failure_of(TooLarge(limit=1024L))),
+    "{\"status\":0,\"errors\":[\"the answer exceeds the limit of 1024 bytes\"]}",
+  )
+}
+
+///|
 test "a decode error has status 0 and keeps its message" {
   assert_eq(
     text_of(failure_of(Decode(message="The server answered, but not"))),
