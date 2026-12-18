@@ -128,9 +128,9 @@ async fn read_reply(
   limit? : Int64,
 ) -> String {
   let buffer = Buffer()
-  buffer.write_bytes(head)
+  buffer.write_bytesview(head)
   while reader.read_some() is Some(chunk) {
-    buffer.write_bytes(chunk)
+    buffer.write_bytesview(chunk)
     if limit is Some(limit) && buffer.length().to_int64() > limit {
       raise TooLarge(limit~)
     }

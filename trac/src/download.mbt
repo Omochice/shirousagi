@@ -170,10 +170,10 @@ async fn check_tail(
   let ending = @utf8.encode("]}, \"error\": null, \"id\": \{id}}")
   let max_tail = ending.length() + tail_slack
   let tail = Buffer()
-  tail.write_bytes(rest)
+  tail.write_bytesview(rest)
   while tail.length() <= max_tail &&
         reply.read_some(max_len=max_tail) is Some(chunk) {
-    tail.write_bytes(chunk)
+    tail.write_bytesview(chunk)
   }
   let tail = tail.to_bytes()
   guard tail.length() <= max_tail &&
