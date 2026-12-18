@@ -249,7 +249,7 @@ pub async fn call_for_binary(
     let content_length = response.headers
       .get("Content-Length")
       .bind(value => {
-        Some(@string.parse_int64(value, base=10)) catch {
+        Some(@string.parse_int64(value, radix=10)) catch {
           _ => None
         }
       })

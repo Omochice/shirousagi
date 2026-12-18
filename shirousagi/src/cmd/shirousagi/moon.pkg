@@ -1,5 +1,4 @@
 import {
-  "moonbitlang/async",
   "omochice/shirousagi/cli",
   "omochice/shirousagi/tty",
 }
