@@ -1,6 +1,6 @@
 import {
+  "Omochice/getpass",
   "omochice/shirousagi/cli",
-  "omochice/shirousagi/tty",
 }
 
 supported_targets = "+native"

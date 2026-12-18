@@ -11,7 +11,7 @@ async fn run() -> Unit {
         endpoint,
         username~,
         store,
-        async fn() { @tty.read_secret("Trac password: ") },
+        async fn() { @getpass.read_secret("Trac password: ") },
         @cli.check_login,
       )
       eprintln("Stored the password of \{username} for \{account}.")
