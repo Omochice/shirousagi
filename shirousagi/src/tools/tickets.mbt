@@ -10,7 +10,7 @@ priv enum TicketAction {
     summary~ : String,
     description~ : String,
     fields~ : Map[String, String],
-    notify~ : Bool?
+    notify~ : Bool?,
   )
   Update(
     Int32,
@@ -18,7 +18,7 @@ priv enum TicketAction {
     action~ : String?,
     fields~ : Map[String, String]?,
     ts~ : String?,
-    notify~ : Bool?
+    notify~ : Bool?,
   )
   Delete(Int32)
 }

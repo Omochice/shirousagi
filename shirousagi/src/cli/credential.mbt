@@ -27,7 +27,7 @@ fn decode_secret(secret : String) -> (String, String)? {
   let json = @json.parse(secret) catch { _ => return None }
   guard json
     is Object(
-      { "username": String(username), "password": String(password), .. } as fields
+      { "username": String(username), "password": String(password), .. } as fields,
     ) &&
     fields.length() == 2 &&
     username != "" &&
