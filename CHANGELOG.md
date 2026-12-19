@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/Omochice/shirousagi/compare/v0.1.0...v0.2.0) (2026-12-19)
+
+
+### Features
+
+* show asterisks and allow editing at the password prompt ([#26](https://github.com/Omochice/shirousagi/issues/26)) ([d3e9e8a](https://github.com/Omochice/shirousagi/commit/d3e9e8a6cbb2397fdd697951bb611b55de026c8b))
+* transfer trac_attachments content through local files ([#23](https://github.com/Omochice/shirousagi/issues/23)) ([1b74232](https://github.com/Omochice/shirousagi/commit/1b74232f6eec9cc32398a923f3755a25ab6e8974))
+
 ## 0.1.0 (2026-11-24)
 
 
