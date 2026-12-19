@@ -53,17 +53,20 @@ impl @io.Writer for Collector with fn write_once(self, buf, offset~, len~) {
 async fn get_from_stub(content : Bytes, max_size : Int64) -> Bytes {
   let sink = Collector::{ buffer: Buffer(), }
   ignore(
-    @stub.record(_ => @trac.binary(content), trac => {
-      let received = @attachments.get(
-        trac,
-        Wiki("Guide"),
-        "a.bin",
-        sink,
-        max_size~,
-      )
-      assert_false(received.streamed)
-      assert_eq(received.size, content.length().to_int64())
-    }),
+    @stub.record(
+      _ => { "__jsonclass__": ["binary", Json(@base64.encode(content))] },
+      trac => {
+        let received = @attachments.get(
+          trac,
+          Wiki("Guide"),
+          "a.bin",
+          sink,
+          max_size~,
+        )
+        assert_false(received.streamed)
+        assert_eq(received.size, content.length().to_int64())
+      },
+    ),
   )
   sink.buffer.to_bytes()
 }

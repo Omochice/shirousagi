@@ -75,16 +75,11 @@ test "a datetime parameter is wrapped as TracXMLRPC expects" {
 }
 
 ///|
-test "a binary parameter is wrapped as base64 and read back byte for byte" {
-  let bytes = b"\xff\x00a"
-  let wire = binary(bytes)
-  inspect(
-    wire.stringify(),
-    content=(
-      #|{"__jsonclass__":["binary","/wBh"]}
-    ),
+test "a binary value is read back byte for byte" {
+  assert_eq(
+    bytes_of({ "__jsonclass__": ["binary", "/wBh"] }),
+    Some(b"\xff\x00a"),
   )
-  assert_eq(bytes_of(wire), Some(bytes))
 }
 
 ///|

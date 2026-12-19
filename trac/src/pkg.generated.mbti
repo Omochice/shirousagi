@@ -10,10 +10,6 @@ import {
 // Values
 pub async fn api_version(Trac) -> @json.Json raise TracError
 
-pub fn binary(BytesView) -> @json.Json
-
-pub fn bytes_of(@json.Json) -> Bytes?
-
 pub async fn call(Trac, String, Array[@json.Json]) -> @json.Json raise TracError
 
 pub async fn call_for_binary(Trac, String, Array[@json.Json], &@io.Writer, max_size? : Int64) -> Received
