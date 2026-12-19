@@ -8,7 +8,7 @@ priv enum AttachmentAction {
     filename~ : String?,
     description~ : String?,
     replace~ : Bool?,
-    max_size~ : Int64
+    max_size~ : Int64,
   )
   Delete(@attachments.Target, String)
 }
