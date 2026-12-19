@@ -2,7 +2,7 @@ name = "omochice/shirousagi"
 
 // x-release-please-start-version
 
-version = "0.1.0"
+version = "0.2.0"
 // x-release-please-end
 
 license = "Zlib"
@@ -14,7 +14,7 @@ import {
   "Omochice/schema@0.6.0",
   "moonbitlang/async@0.22.11",
   // x-release-please-start-version
-  "omochice/trac@0.1.0",
+  "omochice/trac@0.2.0",
   // x-release-please-end
 }
 
