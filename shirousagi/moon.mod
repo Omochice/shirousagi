@@ -9,7 +9,7 @@ license = "Zlib"
 
 import {
   "Omochice/getpass@0.1.1",
-  "Omochice/keyring@0.6.0",
+  "Omochice/keyring@0.6.1",
   "Omochice/mcp@0.6.0",
   "Omochice/schema@0.6.0",
   "moonbitlang/async@0.22.11",
