@@ -11,7 +11,7 @@ import {
   "Omochice/getpass@0.1.1",
   "Omochice/keyring@0.6.0",
   "Omochice/mcp@0.6.0",
-  "Omochice/schema@0.6.0",
+  "Omochice/schema@0.6.1",
   "moonbitlang/async@0.22.11",
   // x-release-please-start-version
   "omochice/trac@0.2.0",
