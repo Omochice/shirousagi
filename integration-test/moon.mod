@@ -8,7 +8,7 @@ version = "0.2.0"
 license = "Zlib"
 
 import {
-  "Omochice/mcp@0.6.0",
+  "Omochice/mcp@0.6.1",
   "moonbitlang/async@0.22.11",
   // x-release-please-start-version
   "omochice/shirousagi@0.2.0",
